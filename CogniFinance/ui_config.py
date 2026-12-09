@@ -56,3 +56,55 @@ def update_section(section: str, values: dict) -> None:
     current.update(values)
     data[section] = current
     atomic_secure_write_json(UI_CONFIG_PATH, data)
+
+
+def theme_mode_from_combo_text(text: str) -> str:
+    """Map a Theme combo label to the mode ui_main applies and stores.
+
+    Unknown labels fall back to "light" so a renamed combo item can never
+    leave the app without a theme.
+    """
+    if "Dark" in text:
+        return "dark"
+    if "System" in text:
+        return "system"
+    return "light"
+
+
+# ---------------------------------------------------------------------------
+# Auto-lock and the OS keyring
+#
+# The keyring may open the app on a normal launch, but it must never satisfy
+# an auto-lock: a lock the keyring can answer is not a lock. The setting
+# below is the user's switch for that rule, and the marker records that the
+# app was locked when it last stopped, so a relaunch cannot skip the prompt.
+# ---------------------------------------------------------------------------
+
+#: Settings key (inside "settings"): an auto-lock always needs the passphrase.
+AUTO_LOCK_PASSPHRASE_KEY = "auto_lock_requires_passphrase"
+
+#: Top-level key: true while the app is locked; cleared by a real unlock.
+LEDGER_LOCKED_KEY = "ledger_locked"
+
+
+def auto_lock_requires_passphrase(settings: dict) -> bool:
+    """The secure default: when the key is absent, the lock wins."""
+    return bool(settings.get(AUTO_LOCK_PASSPHRASE_KEY, True))
+
+
+def should_use_keyring(settings: dict, locked: bool) -> bool:
+    """Whether app start may open the ledger from the OS keyring.
+
+    Only when the app was not left locked, or the user turned the strict
+    option off.
+    """
+    return not (auto_lock_requires_passphrase(settings) and bool(locked))
+
+
+def set_ledger_locked(locked: bool) -> None:
+    """Record that the app is (or is no longer) locked."""
+    update_ui_config({LEDGER_LOCKED_KEY: bool(locked)})
+
+
+def is_ledger_locked() -> bool:
+    return bool(load_ui_config().get(LEDGER_LOCKED_KEY, False))

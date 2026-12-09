@@ -22,6 +22,14 @@ from tax_parser import (
 )
 from tax_format import format_money
 from tax_profile import TaxProfileManager, record_selection, stored_layer, stored_module_enabled
+import tax_data
+
+try:
+    # Optional: keeps sheltered-account (TFSA/RRSP-style) investment activity out of
+    # the buckets. A build without the investment module simply omits the file.
+    import investment_tax_feed
+except ImportError:
+    investment_tax_feed = None
 
 TAX_TEMPLATES_DIR = Path.home() / "CogniSuite" / "TaxTemplates"
 SHIPPED_DIR = TAX_TEMPLATES_DIR / "shipped"
@@ -481,6 +489,10 @@ class TaxTab(QWidget):
 
         # 1. Ledger's total income for the period (Sum of all Revenue/Income accounts)
         ledger_total_income = self.gl.business_income_total(start_date, end_date)
+        if investment_tax_feed is not None:
+            # Sheltered-account income is deliberately kept out of the buckets, so it
+            # must not show up as an unassigned gap either.
+            ledger_total_income -= investment_tax_feed.sheltered_revenue(self.gl, start_date, end_date)
 
         # 2. Bucket-assigned income
         # The category map UI is deferred, so we load the default section's map.
@@ -489,6 +501,7 @@ class TaxTab(QWidget):
 
         # aggregate_by_category preserves normal-balance sign (Revenue = cr - dr = positive)
         bucket_totals = self.gl.aggregate_by_category(start_date, end_date, category_map)
+        bucket_totals, _ = self._exclude_sheltered(bucket_totals, category_map, start_date, end_date)
 
         # Sum only positive bucket totals (income).
         bucket_assigned_income = sum((amt for amt in bucket_totals.values() if amt > ZERO), ZERO)
@@ -510,6 +523,23 @@ class TaxTab(QWidget):
             ))
             self.lbl_recon_gap.setStyleSheet("color: #d97706; font-size: 11px; font-weight: bold;")
 
+    def _exclude_sheltered(self, aggregates, category_map, start_date, end_date):
+        """Take sheltered-account investment activity out of the bucket totals.
+
+        Returns (aggregates, notes). Sheltered and taxable positions post to the same
+        ledger accounts, so a category map that includes those accounts would otherwise
+        count a TFSA's gains as taxable. A no-op when the feed isn't installed or the
+        map is empty; `notes` says what was left out, or that it couldn't be checked.
+
+        Kept as a method because tests call it directly. It checks this module's own
+        `investment_tax_feed` global (which tests patch) before delegating to
+        tax_data, so the Simple Mode screen and this tab share one implementation.
+        """
+        if investment_tax_feed is None or not category_map:
+            return aggregates, []
+        return tax_data.exclude_sheltered(
+            self.gl, aggregates, category_map, start_date, end_date)
+
     def _populate_bucket_tree(self):
 
         self.bucket_tree.clear()
@@ -518,41 +548,18 @@ class TaxTab(QWidget):
         if not self.current_set:
             return
 
-        from tax_calculator import TaxCalculator, ComputationBlockedError
+        from tax_calculator import ComputationBlockedError
 
         bold_font = QFont()
         bold_font.setBold(True)
 
-        # ---- 1. Load the profile section ---------------------------------
-        # One "Default" section per country; multi-section summing is deferred per the brief.
-        section_data = self.profile_manager.load_section(self._section_name()) or {
-            "category_map": {},
-            "user_inputs": {},
-            "skipped_inputs": [],
-        }
-        category_map = section_data.get("category_map", {})
-
-        # Last year's carry-forwards arrive as inputs; anything the user has
-        # entered themselves for the same field wins.
-        carried = self.profile_manager.carryforward_inputs_for(
-            self._section_name(), self.current_set.tax_year
-        )
-        if carried:
-            section_data = dict(section_data)
-            section_data["user_inputs"] = {**carried, **section_data.get("user_inputs", {})}
-
-        # ---- 2. Aggregate each declared bucket ---------------------------
-        start_date, end_date = self._period_dates()
-
-        # Pass the full map once; aggregate_by_category returns one total
-        # per category key. Buckets the category map doesn't reference come
-        # back as 0.
-        aggregates = self.gl.aggregate_by_category(start_date, end_date, category_map)
-
-        # ---- 3. Compute --------------------------------------------------
-        calc = TaxCalculator(self.current_set, section_data, aggregates)
+        # ---- 1-3. Load profile, aggregate, compute -----------------------
+        # One shared pipeline (tax_data) so the Simple Mode screen computes
+        # exactly the same numbers as this tab.
         try:
-            result = calc.compute()
+            result, sheltered_notes = tax_data.prepare_estimate(
+                self.gl, self.profile_manager, self.current_set, self._section_name()
+            )
 
         except ComputationBlockedError as e:
             # A required user_input field is blank and hasn't been skipped.
@@ -575,6 +582,7 @@ class TaxTab(QWidget):
 
         # ---- 4. Render ---------------------------------------------------
         breakdown = result["breakdown"]
+        breakdown.setdefault("warnings", []).extend(sheltered_notes)
 
         # Section 1: per-bucket taxable contributions
         income_header = QTreeWidgetItem(self.bucket_tree)
@@ -698,7 +706,17 @@ class TaxTab(QWidget):
                 item.setText(0, w)
             warn_header.setExpanded(True)
 
+    def refresh(self):
+        """The ledger swap and unlock paths call refresh(); delegate so the
+        manager rebind in refresh_summary runs in both directions."""
+        self.refresh_summary()
+
     def refresh_summary(self):
+        # The tour (and unlock) point this tab at another ledger; the manager
+        # captured the old one at construction, so rebuild it first.
+        if getattr(self.profile_manager, "gl", None) is not self.gl:
+            self.profile_manager = TaxProfileManager(self.gl)
+            self._ui_state = self.profile_manager.load_ui_state()
         # Recompute using the currently selected template set.
         # This is what gets called when the ledger changes and the tab
         # needs to reflect new figures -- not when the templates themselves

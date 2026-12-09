@@ -1,5 +1,5 @@
 # ui_main.py ver 2.0 - Modernized with side navigation
-# For CogniFinance ver 0.9.6
+# For CogniFinance ver 0.9.73
 
 import os
 import io
@@ -12,6 +12,15 @@ import qrcode
 import time
 import html_renderers
 from typing import List, Dict, Any, Optional
+
+try:
+    import keyring
+except Exception:
+    keyring = None
+
+# Keyring service/key names (namespaced by DB directory)
+DB_DIR = os.path.dirname(os.path.abspath(__file__))  # Will be overridden in BudgetApp
+KEYRING_SERVICE_NAME = "CogniFinance"
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QTextEdit, QPushButton, QFileDialog, QMessageBox,
@@ -38,6 +47,8 @@ from log_tab import LogTab
 from audit_tab import AuditTab
 from tax_tab import TaxTab
 from investments_tab import InvestmentsAndCryptoTab
+from simple_investments_tab import SimpleInvestmentsTab
+from simple_tax_tab import SimpleTaxTab
 from ofx_import import parse_ofx_to_ledger_transactions, OFXImportThread
 from TestRunnerManager import TestRunnerManager
 from graphs import ChartsTab
@@ -55,7 +66,7 @@ from import_manager import ImportManager
 from sync_tab import SyncTab
 from reports_tab import ReportsTab
 from reconcile_tab import ReconcileTab
-from config import NOTIFICATIONS_PATH, BACKUP_DIR, UI_CONFIG_PATH
+from config import NOTIFICATIONS_PATH, BACKUP_DIR, UI_CONFIG_PATH, APP_VERSION
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from settings_tab import SettingsTab, BASE_CURRENCY_CHOICES
@@ -64,10 +75,16 @@ from html import escape as _html_escape
 from recurring_tab import RecurringTab
 import simple_mode
 import shell_config
+import activity_monitor
+import lock_screen
 from simple_home_tab import SimpleHomeTab
 from simple_money_tab import SimpleMoneyTab
 from simple_plans_tab import SimplePlansTab
 from simple_reports_tab import SimpleReportsTab
+from simple_sync_tab import SimpleSyncTab
+from simple_settings_tab import SimpleSettingsTab
+import ui_config
+from crypto_envelope import unlock_with_primary, unlock_with_recovery
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +109,11 @@ TAB_ICONS = {
     "Mobile Sync": "sync.svg",
     "Logs": "log.svg",
     "Audit Log": "audit.svg",
-    "Settings": "settings.svg"
+    "Settings": "settings.svg",
+    "Simple Sync": "sync.svg",
+    "Simple Settings": "settings.svg",
+    "Simple Investments": "investments.svg",
+    "Simple Taxes": "taxes.svg"
 }
 
 # --- MASTER COLOR PALETTES ---
@@ -110,7 +131,8 @@ QLineEdit:focus, QTextEdit:focus { border: 1px solid #10B981; }
 
 QComboBox { background-color: #F9FAFB; color: #111827; border: 1px solid #E5E7EB; border-radius: 6px; padding: 5px 10px; }
 QComboBox::drop-down { border: none; background-color: transparent; width: 24px; }
-QComboBox QAbstractItemView { background-color: #F9FAFB; color: #111827; selection-background-color: #F3F4F6; selection-color: #10B981; border: 1px solid #E5E7EB; outline: none; }
+QComboBox QFrame { background-color: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 6px; }
+QComboBox QAbstractItemView { background-color: #F9FAFB; color: #111827; selection-background-color: #F3F4F6; selection-color: #10B981; border: none; border-radius: 6px; outline: none; padding: 2px; }
 
 QTableWidget, QTreeWidget, QTreeView, QTableView, QListWidget {
     background-color: #F9FAFB; alternate-background-color: #FFFFFF; color: #111827; gridline-color: #E5E7EB; border: 1px solid #E5E7EB; border-radius: 6px; outline: none;
@@ -148,7 +170,8 @@ QTextEdit, QPlainTextEdit, QLineEdit, QSpinBox, QDateEdit {
 QLineEdit:focus, QTextEdit:focus { border: 1px solid #10B981; }
 QComboBox { background-color: #1A1D24; color: #F3F4F6; border: 1px solid #2D323C; border-radius: 6px; padding: 5px 10px; }
 QComboBox::drop-down { border: none; background-color: transparent; width: 24px; }
-QComboBox QAbstractItemView { background-color: #22262E; color: #F3F4F6; selection-background-color: #2A2F3A; selection-color: #10B981; border: 1px solid #2D323C; outline: none; }
+QComboBox QFrame { background-color: #1A1D24; border: 1px solid #2D323C; border-radius: 6px; }
+QComboBox QAbstractItemView { background-color: #22262E; color: #F3F4F6; selection-background-color: #2A2F3A; selection-color: #10B981; border: none; border-radius: 6px; outline: none; padding: 2px; }
 QTableWidget, QTreeWidget, QTreeView, QTableView, QListWidget {
     background-color: #1A1D24; alternate-background-color: #16191F; color: #F3F4F6; gridline-color: #2D323C; border: 1px solid #2D323C; border-radius: 6px; outline: none;
 }
@@ -393,7 +416,7 @@ class CollapsibleSidebar(QWidget):
             self.nav_layout.insertWidget(i, btn)
 
         # Footer with version
-        self.footer_label = QLabel("v0.9.67")
+        self.footer_label = QLabel(f"v{APP_VERSION}")
         self.footer_label.setStyleSheet("color: #999; padding: 10px; font-size: 11px;")
         self.footer_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.footer_label)
@@ -679,6 +702,10 @@ class BudgetApp(QMainWindow):
             "Simple Money",
             "Plans",
             "Simple Reports",
+            "Simple Sync",
+            "Simple Settings",
+            "Simple Investments",
+            "Simple Taxes",
         ]
         self._tab_names = list(tab_names)
 
@@ -723,6 +750,16 @@ class BudgetApp(QMainWindow):
         self.tab_log = LogTab()
         self.tab_audit = AuditTab(db_path=self.gl.db_path, dek_hex=self.gl.dek_hex)
         self.tab_settings = SettingsTab(gl=self.gl)
+        # The three screens BudgetApp renders itself read their figures from
+        # here, not from self.gl, so the tour swap can point them at the
+        # practice ledger like every other tab. refresh is the entry the swap
+        # and the unlock path call.
+        self.tab_overview.ledger = self.gl
+        self.tab_accounts.ledger = self.gl
+        self.tab_balance.ledger = self.gl
+        self.tab_overview.refresh = self.refresh_overview
+        self.tab_accounts.refresh = self.refresh_accounts_table
+        self.tab_balance.refresh = self.refresh_balance_sheet
         self.tab_simple_home = SimpleHomeTab(self.gl)
         # Money brings in files through the same ImportManager Pro uses. The
         # lambdas look it up when clicked, and pass what Pro passes when its
@@ -734,9 +771,26 @@ class BudgetApp(QMainWindow):
         })
         self.tab_simple_plans = SimplePlansTab(self.gl)
         self.tab_simple_reports = SimpleReportsTab(self.gl)
+        self.tab_simple_sync = SimpleSyncTab(self.gl)
+        self.tab_simple_settings = SimpleSettingsTab(self.gl, gl=self.gl)
+        self.tab_simple_investments = SimpleInvestmentsTab(self.gl)
+        self.tab_simple_taxes = SimpleTaxTab(self.gl)
 
         self.tab_settings.theme_changed.connect(self._apply_theme)  # Connect settings signals
+        self.tab_simple_settings.theme_changed.connect(self._apply_theme)
+        self.tab_settings.theme_preview.connect(self._on_theme_preview)
+        self.tab_simple_settings.theme_preview.connect(self._on_theme_preview)
+        self.tab_simple_settings.simple_mode_changed.connect(self._apply_simple_mode)
+        self.tab_simple_settings.base_currency_changed.connect(self._on_base_currency_changed)
+        self.tab_simple_sync.data_synced.connect(self._refresh_all_data)
+        self.tab_simple_sync.data_modified.connect(self._refresh_all_data)
+        self.tab_simple_settings.data_modified.connect(self._refresh_all_data)
+        self.tab_simple_settings.tour_requested.connect(self._on_tour_requested)
+        self.tab_settings.tutorials_requested.connect(self.open_pro_tutorials)
+        self.tab_settings.onboarding_test_requested.connect(self.open_onboarding_test)
+        self.tab_simple_settings.onboarding_test_requested.connect(self.open_onboarding_test)
         self._load_saved_theme() # Load saved theme on startup
+        self._setup_system_theme_listener()  # Listen for system theme changes
 
         # Add all tabs to stacked widget
         self.stacked_widget.addWidget(self.tab_overview)
@@ -760,6 +814,10 @@ class BudgetApp(QMainWindow):
         self.stacked_widget.addWidget(self.tab_simple_money)  # index 18
         self.stacked_widget.addWidget(self.tab_simple_plans)  # index 19
         self.stacked_widget.addWidget(self.tab_simple_reports)  # index 20
+        self.stacked_widget.addWidget(self.tab_simple_sync)  # index 21
+        self.stacked_widget.addWidget(self.tab_simple_settings)  # index 22
+        self.stacked_widget.addWidget(self.tab_simple_investments)  # index 23
+        self.stacked_widget.addWidget(self.tab_simple_taxes)  # index 24
 
         # Initialize individual tabs
         self._init_overview()
@@ -793,18 +851,25 @@ class BudgetApp(QMainWindow):
         self.tab_simple_home.data_modified.connect(self._refresh_all_data)
         self.tab_simple_money.data_modified.connect(self._refresh_all_data)
         self.tab_simple_plans.data_modified.connect(self._refresh_all_data)
+        self.tab_simple_investments.data_modified.connect(self._refresh_all_data)
+        self.tab_simple_taxes.data_modified.connect(self._refresh_all_data)
         self.tab_simple_home.navigate_requested.connect(self._navigate_to_target)
         self.tab_sync.data_synced.connect(self._refresh_all_data)
         self.tab_budgets.data_modified.connect(self.refresh_overview)
         self.tab_investments.data_modified.connect(self._refresh_all_data)
         self.tab_settings.simple_mode_changed.connect(self._apply_simple_mode)
         self.tab_settings.base_currency_changed.connect(self._on_base_currency_changed)
+        self.tab_settings.settings_changed.connect(self._on_settings_changed)
+        self.tab_simple_settings.settings_changed.connect(self._on_settings_changed)
         if hasattr(self.tab_settings, 'show_reconcile_check'):
             self.tab_settings.show_reconcile_check.toggled.connect(self._apply_sidebar_for_mode)
 
         # Push the mode into every participating tab.
         self._audit_simple_mode_registration()
         self._apply_simple_mode(self.is_simple_mode, persist=False)
+
+        # Auto-lock setup
+        self._load_auto_lock_settings()
 
     # ------------------------------------------------------------------
     # Simple Mode (app-wide presentation policy)
@@ -818,6 +883,10 @@ class BudgetApp(QMainWindow):
             self.tab_accounts, self.tab_balance, self.tab_rules,
             self.tab_taxes, self.tab_sync, self.tab_log, self.tab_audit,
             self.tab_settings,
+            self.tab_simple_home, self.tab_simple_money, self.tab_simple_plans,
+            self.tab_simple_reports, self.tab_simple_sync, self.tab_simple_settings,
+            self.tab_simple_investments,
+            self.tab_simple_taxes,
         ]
 
     def _audit_simple_mode_registration(self):
@@ -899,6 +968,233 @@ class BudgetApp(QMainWindow):
             return
         self.sidebar.set_current_index(index)
 
+    # ---------------------------------------------------------------- tours
+    def navigate_for_tour(self, screen: str):
+        """Open a screen for the onboarding tour."""
+        self._navigate_to_target(screen)
+
+    def _on_tour_requested(self, tour_id: str):
+        self.start_tour(tour_id, restore_mode=True)
+
+    def open_onboarding_test(self):
+        """Temporary Settings hook: replay the first-run onboarding screen.
+
+        The normal first-run path is unchanged; this only lets the screen be
+        exercised from Settings after it was already offered. A running tour
+        owns the UI, so the hook does nothing then.
+        """
+        if getattr(self, "_tour_parts", None) is not None:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        try:
+            from welcome import offer_onboarding
+
+            offer_onboarding(self, force=True)
+        except Exception as error:
+            logger.warning(f"Onboarding test could not run: {error}")
+            QMessageBox.warning(
+                self, "Onboarding test failed",
+                f"The onboarding test could not run:\n{error}")
+
+    def _tour_screens(self):
+        return {
+            "home": self.tab_simple_home,
+            "money": self.tab_simple_money,
+            "plans": self.tab_simple_plans,
+            "reports": self.tab_simple_reports,
+            "investments": self.tab_simple_investments,
+            "taxes": self.tab_simple_taxes,
+            "sync": self.tab_simple_sync,
+        }
+
+    def start_tour(self, tour_id: str = "core", step_id=None, restore_mode: bool = False):
+        """Run the onboarding tour against a throwaway practice ledger.
+
+        The real books are never written: the seven Simple screens are
+        pointed at the practice ledger for the duration and restored
+        afterwards. If the practice ledger cannot be created, the tour
+        refuses to start rather than falling back to real data.
+        """
+        from PyQt6.QtWidgets import QMessageBox
+        import tour_engine
+        import tour_overlay
+        import tour_practice
+        import tour_runner
+        import tour_steps
+
+        if getattr(self, "_tour_parts", None) is not None:
+            return
+
+        was_simple = self.is_simple_mode
+        if not was_simple:
+            self._apply_simple_mode(True, persist=True)
+
+        tour_practice.sweep_stale_sessions()
+        session = tour_practice.PracticeSession()
+        try:
+            session.start()
+            session.swap_in(self._tour_screens())
+        except Exception as error:
+            session.close()
+            if not was_simple:
+                self._apply_simple_mode(False, persist=True)
+            QMessageBox.warning(
+                self, "Tour unavailable",
+                "The practice tour could not start, so your books were left "
+                f"exactly as they were.\n\n{error}")
+            return
+
+        overlay = tour_overlay.TourOverlay(self)
+        runner = tour_runner.TourRunner(
+            self, overlay, tour_engine.UiConfigProgress(), tour_steps.TOURS)
+        runner.finished.connect(self._on_tour_done)
+        runner.exited.connect(self._on_tour_done)
+        runner.full_tour_requested.connect(self._on_full_tour_requested)
+        self._tour_parts = {
+            "session": session,
+            "overlay": overlay,
+            "runner": runner,
+            "restore_mode": bool(restore_mode and not was_simple),
+        }
+        runner.start(tour_id, step_id)
+        self.sidebar.setEnabled(False)
+
+    def _on_full_tour_requested(self):
+        parts = getattr(self, "_tour_parts", None)
+        if parts is not None:
+            parts["runner"].start_full()
+
+    def _on_tour_done(self, _tour_id):
+        parts = getattr(self, "_tour_parts", None)
+        if parts is None:
+            return
+        self._tour_parts = None
+        self.sidebar.setEnabled(True)
+        try:
+            parts["overlay"].hide_overlay()
+        finally:
+            parts["session"].close()
+        if parts.get("restore_mode"):
+            self._apply_simple_mode(False, persist=True)
+        else:
+            refresh = getattr(self, "_refresh_all_data", None)
+            if callable(refresh):
+                refresh()
+
+    # ------------------------------------------------------ Pro tutorials
+    def _pro_tour_screens(self):
+        return {
+            "overview": self.tab_overview,
+            "reconciliation": self.tab_reconcile,
+            "transactions": self.tab_transactions,
+            "add_edit": self.tab_transactions2,
+            "budgets": self.tab_budgets,
+            "recurring": self.tab_recurring,
+            "pro_investments": self.tab_investments,
+            "charts": self.tab_charts,
+            "pro_reports": self.tab_reports,
+            "accounts": self.tab_accounts,
+            "balance_sheet": self.tab_balance,
+            "category_rules": self.tab_rules,
+            "pro_taxes": self.tab_taxes,
+            "mobile_sync": self.tab_sync,
+        }
+
+    def open_pro_tutorials(self):
+        """Open the Pro tutorials checklist over one practice-ledger sitting.
+
+        The whole sitting runs on one session: the fourteen screens are swapped
+        once, restored once. The checklist is the stop-and-resume surface; a
+        tour starts at its first step, never from a resume point, because the
+        practice ledger is freshly seeded each sitting.
+        """
+        from PyQt6.QtWidgets import QMessageBox
+        import tour_engine
+        import tour_overlay
+        import tour_practice
+        import tour_runner
+        import tour_pro
+        import tour_checklist
+
+        if self.is_simple_mode:
+            QMessageBox.information(
+                self, "Pro tutorials",
+                "Switch to Pro Mode to take the Pro tutorials.")
+            return
+        if getattr(self, "_tour_parts", None) is not None:
+            return
+
+        tour_practice.sweep_stale_sessions()
+        session = tour_practice.PracticeSession()
+        try:
+            session.start()
+            session.swap_in(self._pro_tour_screens())
+        except Exception as error:
+            session.close()
+            QMessageBox.warning(
+                self, "Tutorials unavailable",
+                "The tutorials could not start, so your books were left "
+                f"exactly as they were.\n\n{error}")
+            return
+
+        overlay = tour_overlay.TourOverlay(self)
+        runner = tour_runner.TourRunner(
+            self, overlay, tour_engine.UiConfigProgress(), tour_pro.PRO_TOURS)
+        runner.finished.connect(self._on_pro_tour_done)
+        runner.exited.connect(self._on_pro_tour_done)
+        self._tour_parts = {
+            "session": session,
+            "overlay": overlay,
+            "runner": runner,
+            "pro": True,
+        }
+        self.sidebar.setEnabled(False)
+        self._checklist = tour_checklist.ProTutorialChecklist(self, tour_pro.PRO_ORDER)
+        self._checklist.tour_chosen.connect(self._on_pro_tour_chosen)
+        self._checklist.finished.connect(self._close_pro_checklist)
+        self._checklist.show()
+
+    def _on_pro_tour_chosen(self, tour_id: str):
+        import tour_pro
+
+        parts = getattr(self, "_tour_parts", None)
+        if parts is None or not parts.get("pro"):
+            return
+        tour = tour_pro.PRO_TOURS.get(tour_id)
+        if tour is None:
+            return
+        self._checklist.hide()
+        parts["runner"].start(tour_id, tour.steps[0].id)
+
+    def _on_pro_tour_done(self, tour_id: str):
+        import tour_engine as E
+
+        parts = getattr(self, "_tour_parts", None)
+        if parts is None:
+            return
+        parts["overlay"].hide_overlay()
+        progress = E.UiConfigProgress()
+        data = progress.load()
+        if not data.get(f"{tour_id}_completed"):
+            data[f"{tour_id}_visited"] = True
+            progress.save(data)
+        if getattr(self, "_checklist", None) is not None:
+            self._checklist.refresh_progress()
+            QTimer.singleShot(0, self._checklist.show)
+
+    def _close_pro_checklist(self, *_args):
+        parts = getattr(self, "_tour_parts", None)
+        if parts is None or not parts.get("pro"):
+            return
+        self._tour_parts = None
+        self._checklist = None
+        self.sidebar.setEnabled(True)
+        try:
+            parts["overlay"].hide_overlay()
+        finally:
+            parts["session"].close()
+
     def _update_mode_banner(self):
         """Show the placeholder note when a full Pro screen stands in for a
         simpler one, and nothing otherwise."""
@@ -916,7 +1212,17 @@ class BudgetApp(QMainWindow):
 
     def _on_tab_changed(self, index: int):
         """Handle tab change from sidebar."""
+        previous = self.stacked_widget.currentWidget()
         self.stacked_widget.setCurrentIndex(index)
+        current = self.stacked_widget.currentWidget()
+        settings_pages = tuple(
+            page for page in (getattr(self, "tab_settings", None),
+                              getattr(self, "tab_simple_settings", None))
+            if page is not None
+        )
+        # Leaving the Settings page without saving discards the preview.
+        if previous in settings_pages and current not in settings_pages:
+            self._revert_theme_preview()
         widget = self.stacked_widget.widget(index)
         if widget is not None and widget.layout() is not None:
             widget.layout().activate()
@@ -925,9 +1231,76 @@ class BudgetApp(QMainWindow):
         # Refresh the current tab if needed
         self._refresh_current_tab(index)
 
-    def _apply_theme(self, mode: str):
-        """Applies the selected theme to the entire application."""
+    def _detect_system_theme(self) -> str:
+        """Detect the current system theme (light/dark).
+        Returns 'light' or 'dark'. Falls back to 'light' if detection unavailable."""
         app = QApplication.instance()
+        if not app:
+            return "light"
+
+        # Qt 6.5+ method using QStyleHints
+        if hasattr(app, 'styleHints'):
+            style_hints = app.styleHints()
+            if hasattr(style_hints, 'colorScheme'):
+                try:
+                    from PyQt6.QtCore import Qt
+                    scheme = style_hints.colorScheme()
+                    if scheme == Qt.ColorScheme.Dark:
+                        return "dark"
+                    elif scheme == Qt.ColorScheme.Light:
+                        return "light"
+                except Exception:
+                    pass
+
+        # Fallback: check palette background color
+        try:
+            from PyQt6.QtGui import QPalette
+            palette = app.palette()
+            window_color = palette.color(QPalette.ColorRole.Window)
+            if window_color.lightness() < 128:
+                return "dark"
+        except Exception:
+            pass
+
+        return "light"
+
+    def _setup_system_theme_listener(self):
+        """Connect to system theme change signal (Qt 6.5+)."""
+        app = QApplication.instance()
+        if not app or not hasattr(app, 'styleHints'):
+            return
+
+        style_hints = app.styleHints()
+        if hasattr(style_hints, 'colorSchemeChanged'):
+            style_hints.colorSchemeChanged.connect(self._on_system_theme_changed)
+
+    def _on_system_theme_changed(self, scheme):
+        """Handle system theme change — only applies if user selected System Default."""
+        from PyQt6.QtCore import Qt
+
+        # Only auto-switch if current setting is "system"
+        current_combo_text = self.tab_settings.theme_combo.currentText()
+        if "System" not in current_combo_text:
+            return
+
+        if scheme == Qt.ColorScheme.Dark:
+            self._apply_theme("system", persist=False)
+        elif scheme == Qt.ColorScheme.Light:
+            self._apply_theme("system", persist=False)
+        # If Unknown, keep current theme
+
+    def _apply_theme(self, mode: str, *, persist: bool = True):
+        """Applies the selected theme to the entire application.
+
+        persist=False is the preview path: it changes what is on screen
+        without writing the preference, so leaving Settings can revert it.
+        """
+        requested = mode
+        app = QApplication.instance()
+
+        # Resolve "system" to actual theme
+        if mode == "system":
+            mode = self._detect_system_theme()
 
         if mode == "dark":
             self.is_dark_mode = True
@@ -939,6 +1312,14 @@ class BudgetApp(QMainWindow):
         # Notify the sidebar to update its custom colors
         if hasattr(self, 'sidebar'):
             self.sidebar.apply_theme(self.is_dark_mode)
+
+        # An open tour bubble follows the same theme.
+        parts = getattr(self, "_tour_parts", None)
+        if parts is not None:
+            try:
+                parts["overlay"].set_dark(self.is_dark_mode)
+            except Exception:
+                logger.warning("Tour overlay could not follow the theme", exc_info=True)
 
         # Notify HTML-rendering tabs to update their inline colors
         if hasattr(self, 'tab_taxes'):
@@ -959,6 +1340,14 @@ class BudgetApp(QMainWindow):
             self.tab_simple_plans.set_dark_mode(self.is_dark_mode)
         if hasattr(self, 'tab_simple_reports'):
             self.tab_simple_reports.set_dark_mode(self.is_dark_mode)
+        if hasattr(self, 'tab_simple_sync'):
+            self.tab_simple_sync.set_dark_mode(self.is_dark_mode)
+        if hasattr(self, 'tab_simple_settings'):
+            self.tab_simple_settings.set_dark_mode(self.is_dark_mode)
+        if hasattr(self, 'tab_simple_investments'):
+            self.tab_simple_investments.set_dark_mode(self.is_dark_mode)
+        if hasattr(self, 'tab_simple_taxes'):
+            self.tab_simple_taxes.set_dark_mode(self.is_dark_mode)
 
         # Notify the notification bell so the popup panel matches the theme
         if hasattr(self, 'notification_bell'):
@@ -966,7 +1355,43 @@ class BudgetApp(QMainWindow):
             if self.notification_bell._panel is not None:
                 self.notification_bell._panel.set_dark_mode(self.is_dark_mode)
 
-        self._save_theme_preference(mode)
+        # Notify Settings tab combo boxes to update their popup palettes
+        if hasattr(self, 'tab_settings'):
+            for combo_attr in ('theme_combo', 'date_format_combo', 'currency_combo',
+                               'lock_timeout_combo', 'default_import_account'):
+                combo = getattr(self.tab_settings, combo_attr, None)
+                if combo and hasattr(combo, 'set_dark_theme'):
+                    combo.set_dark_theme(self.is_dark_mode)
+
+        self._theme_shown = requested
+        if persist:
+            self._theme_committed = requested
+            self._save_theme_preference(requested)
+
+    def _on_theme_preview(self, mode: str):
+        """Show a theme the user is browsing without committing it."""
+        self._apply_theme(mode, persist=False)
+
+    def _revert_theme_preview(self) -> bool:
+        """Undo an uncommitted preview. Returns True if the UI changed."""
+        shown = getattr(self, "_theme_shown", None)
+        committed = getattr(self, "_theme_committed", None)
+        if shown == committed:
+            return False
+        self._apply_theme(committed, persist=False)
+        self._sync_theme_combos(committed)
+        return True
+
+    def _sync_theme_combos(self, mode: str):
+        """Point both Theme combos at mode without emitting previews."""
+        label = {"dark": "Dark Mode", "system": "System Default"}.get(mode, "Light Mode")
+        for attr in ("tab_settings", "tab_simple_settings"):
+            combo = getattr(getattr(self, attr, None), "theme_combo", None)
+            if combo is None:
+                continue
+            combo.blockSignals(True)
+            combo.setCurrentText(label)
+            combo.blockSignals(False)
 
     def _save_theme_preference(self, mode: str):
         """Saves the theme preference to a local JSON file."""
@@ -995,14 +1420,254 @@ class BudgetApp(QMainWindow):
             except Exception:
                 pass
 
-        if mode == "dark":
-            self.tab_settings.theme_combo.setCurrentText("Dark Mode")
-        elif mode == "system":
-            self.tab_settings.theme_combo.setCurrentText("System Default")
-        else:
-            self.tab_settings.theme_combo.setCurrentText("Light Teal")
+        self._sync_theme_combos(mode)
+        self._theme_committed = mode
+        self._apply_theme(mode, persist=False)
 
-        self._apply_theme(mode)
+    # ------------------------------------------------------------------
+    # Auto-Lock Implementation
+    # ------------------------------------------------------------------
+
+    def _load_auto_lock_settings(self):
+        """Load and apply auto-lock settings on startup or when settings change."""
+        settings = ui_config.load_section("settings")
+        auto_lock_enabled = settings.get("auto_lock", True)
+
+        # Clean up any existing timer
+        if hasattr(self, '_auto_lock_timer'):
+            self._auto_lock_timer.stop()
+
+        if auto_lock_enabled:
+            # Create timer if not exists
+            if not hasattr(self, '_auto_lock_timer'):
+                self._auto_lock_timer = QTimer(self)
+                self._auto_lock_timer.setSingleShot(True)
+                self._auto_lock_timer.timeout.connect(self._trigger_auto_lock)
+
+            # Activity is watched application-wide. The window-level filter
+            # this replaces never saw input inside child widgets, and a
+            # second eventFilter definition shadowed its activity branch
+            # anyway, so the idle timer had never really been reset.
+            if not hasattr(self, '_activity_monitor'):
+                self._activity_monitor = activity_monitor.ActivityMonitor(
+                    self._reset_auto_lock_timer, self)
+            self._activity_monitor.install()
+
+            # Keep the notification bell pinned; that filter is on the window.
+            if not hasattr(self, '_window_filter_installed'):
+                self.installEventFilter(self)
+                self._window_filter_installed = True
+
+            if not getattr(self, '_is_locked', False):
+                self._is_locked = False
+                self._stored_dek_hex = (
+                    self.gl.dek_hex if hasattr(self.gl, 'dek_hex') else None)
+                self._reset_auto_lock_timer()
+        else:
+            # Auto-lock disabled - stop watching for activity
+            if hasattr(self, '_activity_monitor'):
+                self._activity_monitor.uninstall()
+            if hasattr(self, '_window_filter_installed'):
+                self.removeEventFilter(self)
+                self._window_filter_installed = False
+
+    def _reset_auto_lock_timer(self):
+        """Reset the inactivity timer. Called on user activity."""
+        if getattr(self, '_is_locked', False):
+            return
+
+        settings = ui_config.load_section("settings")
+        if not settings.get("auto_lock", True):
+            return  # Auto-lock disabled
+
+        timeout_text = settings.get("lock_timeout", "10 minutes")
+        try:
+            timeout_minutes = int(str(timeout_text).split()[0])
+        except (ValueError, IndexError):
+            timeout_minutes = 10
+        timeout_ms = max(1, timeout_minutes) * 60 * 1000
+
+        if hasattr(self, '_auto_lock_timer'):
+            self._auto_lock_timer.start(timeout_ms)
+
+    def changeEvent(self, event):
+        """Handle window state changes (minimize, focus loss)."""
+        super().changeEvent(event)
+
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.windowState() & Qt.WindowState.WindowMinimized:
+                # Lock when minimized if auto-lock enabled, but defer unlock dialog
+                # until the app regains focus (better UX when switching apps)
+                settings = ui_config.load_section("settings")
+                if settings.get("auto_lock", True) and not getattr(self, '_is_locked', False):
+                    self._lock_for_minimize()
+
+        elif event.type() == QEvent.Type.ActivationChange:
+            if self.isActiveWindow() and getattr(self, '_is_locked', False):
+                # Being active while locked always shows the lock screen; the
+                # old code relied on a single event to do it, and could miss.
+                self._show_lock_screen()
+            elif not self.isActiveWindow() and not getattr(self, '_is_locked', False):
+                # Window lost focus - reset timer (will lock after timeout)
+                self._reset_auto_lock_timer()
+
+    def resizeEvent(self, event):
+        """Keep the lock screen covering the whole window after a resize."""
+        super().resizeEvent(event)
+        screen = getattr(self, '_lock_screen', None)
+        if screen is not None and screen.isVisible():
+            screen.setGeometry(self.rect())
+
+    def _trigger_auto_lock(self):
+        """Lock the application due to inactivity."""
+        self._lock_now()
+
+    def _lock_for_minimize(self):
+        """Lock the application because it was minimized."""
+        self._lock_now()
+
+    def _lock_now(self):
+        """Close the books, cover the window, and demand the passphrase.
+
+        One path for both the idle timeout and minimize, so the two can never
+        drift apart again.
+        """
+        if getattr(self, '_is_locked', False):
+            return
+        if getattr(self, "_tour_parts", None) is not None:
+            # A practice sitting is live; locking would close the real ledger
+            # under the swapped screens.
+            self._reset_auto_lock_timer()
+            return
+
+        self._is_locked = True
+
+        if hasattr(self, '_auto_lock_timer'):
+            self._auto_lock_timer.stop()
+
+        # Land on the mode's home screen before anything is closed, so the
+        # screen behind the lock screen is never the one left open.
+        self._land_on_home()
+
+        # Clear sensitive in-memory data
+        self._clear_sensitive_data()
+
+        # Record that the app stopped locked: a relaunch must not open the
+        # books from the OS keyring while this marker is set.
+        self._set_ledger_locked(True)
+
+        # Close the ledger connection securely
+        try:
+            self.gl.checkpoint()
+            self.gl.close()
+        except Exception:
+            pass
+
+        self._show_lock_screen()
+
+    def _clear_sensitive_data(self):
+        """Clear any sensitive data from memory before locking."""
+        # Clear notification bell panel if open
+        if hasattr(self, 'notification_bell') and getattr(self.notification_bell, '_panel', None):
+            self.notification_bell._panel.close()
+
+        # Clear any open modal dialogs
+        for widget in QApplication.topLevelWidgets():
+            if widget != self and widget.isModal():
+                widget.close()
+
+    def _land_on_home(self):
+        """Select the mode's home screen (Overview in Pro, Home in Simple)."""
+        home = shell_config.HOME_TARGET["simple" if self.is_simple_mode else "pro"]
+        self._navigate_to_target(home)
+
+    def _set_ledger_locked(self, locked: bool):
+        """Record the locked state; a failed write must never unblock a lock."""
+        try:
+            ui_config.set_ledger_locked(bool(locked))
+        except Exception as error:
+            logger.warning(f"Could not record the locked state: {error}")
+
+    def _show_lock_screen(self):
+        """Cover the window with the lock screen and demand the passphrase."""
+        settings = ui_config.load_section("settings")
+        allow_keyring = not ui_config.auto_lock_requires_passphrase(settings)
+        screen = getattr(self, '_lock_screen', None)
+        if screen is None:
+            screen = lock_screen.LockScreen(
+                self, allow_save_to_keyring=allow_keyring)
+            screen.unlocked.connect(self._on_lock_screen_unlocked)
+            screen.quit_requested.connect(self._on_lock_screen_quit)
+            self._lock_screen = screen
+        else:
+            screen.set_allow_save_to_keyring(allow_keyring)
+        screen.cover()
+
+    def _on_lock_screen_quit(self):
+        QApplication.instance().quit()
+
+    def _on_lock_screen_unlocked(self, passphrase, used_recovery):
+        """Reopen the books after the lock screen accepted the passphrase."""
+        if used_recovery:
+            dek_bytes = unlock_with_recovery(passphrase)
+        else:
+            dek_bytes = unlock_with_primary(passphrase)
+        dek_hex = dek_bytes.hex()
+        self._stored_dek_hex = dek_hex
+
+        # Re-open the ledger
+        self.gl = GeneralLedger(self.gl.db_path, dek_hex)
+
+        # Refresh all tabs with new ledger reference
+        self._rebind_ledger_to_tabs(dek_hex)
+
+        self._is_locked = False
+        self._set_ledger_locked(False)
+
+        # The box is only offered when the user opted out of the strict lock.
+        if getattr(self._lock_screen, 'save_to_keyring', False) and keyring is not None:
+            try:
+                db_dir = os.path.dirname(self.gl.db_path)
+                keyring_key = f"ledger_db::{os.path.abspath(db_dir)}"
+                keyring.set_password(KEYRING_SERVICE_NAME, keyring_key, passphrase)
+            except Exception:
+                pass
+
+        self._reset_auto_lock_timer()
+
+    def _rebind_ledger_to_tabs(self, dek_hex):
+        """Update all tabs with the new ledger instance after unlock."""
+        # Update tabs that hold direct ledger references
+        tabs_with_ledger = [
+            'tab_reconcile', 'tab_transactions', 'tab_transactions2',
+            'tab_budgets', 'tab_recurring', 'tab_investments',
+            'tab_charts', 'tab_reports', 'tab_rules', 'tab_taxes',
+            'tab_sync', 'tab_audit', 'tab_settings',
+            'tab_simple_home', 'tab_simple_money', 'tab_simple_plans',
+            'tab_simple_reports', 'tab_simple_sync', 'tab_simple_settings',
+            'tab_simple_investments',
+            'tab_simple_taxes',
+        ]
+
+        for tab_name in tabs_with_ledger:
+            tab = getattr(self, tab_name, None)
+            if tab and hasattr(tab, 'gl'):
+                tab.gl = self.gl
+            if tab and hasattr(tab, 'ledger'):
+                tab.ledger = self.gl
+            if tab and hasattr(tab, 'refresh'):
+                tab.refresh()
+            elif tab and hasattr(tab, 'refresh_data'):
+                tab.refresh_data()
+
+        # Refresh overview and other UI
+        self.refresh_overview()
+        self.refresh_accounts_table()
+        self.refresh_balance_sheet()
+
+    def _on_settings_changed(self):
+        """React to settings changes (auto-lock enable/disable, timeout change)."""
+        self._load_auto_lock_settings()
 
     def safe_trigger_audit(self):
         """Safely initiates scheduled integrity checks."""
@@ -1014,6 +1679,10 @@ class BudgetApp(QMainWindow):
 
     def _start_audit_sequence(self):
         """Wrapper to show the UI notification before kicking off the manager."""
+        if getattr(self, "_tour_parts", None) is not None:
+            # Never run an audit over a half-swapped app; retry after the tour.
+            QTimer.singleShot(30000, self.safe_trigger_audit)
+            return
         if getattr(self.tab_sync, 'sync_server', None) is not None:
             QTimer.singleShot(30000, self.safe_trigger_audit)
             self.statusBar().showMessage("Integrity audit deferred: Mobile sync currently active.", 4000)
@@ -1100,11 +1769,13 @@ class BudgetApp(QMainWindow):
             self.tab_accounts: self.refresh_accounts_table,
             self.tab_transactions: self.tab_transactions.refresh_data,
             self.tab_transactions2: self.tab_transactions2.refresh_data,
+            self.tab_investments: self.tab_investments.refresh_all,
             self.tab_budgets: self.tab_budgets.refresh_budget_list,
             self.tab_recurring: self.tab_recurring.refresh_tables,
             self.tab_charts: self.tab_charts.refresh_charts,
             self.tab_reports: self.tab_reports.refresh_data,
             self.tab_reconcile: self.tab_reconcile.refresh_data,
+            self.tab_rules: self.tab_rules.refresh_rules_table,
             self.tab_balance: self.refresh_balance_sheet,
             self.tab_taxes: self.tab_taxes.refresh_summary,
             self.tab_audit: self.tab_audit.refresh,
@@ -1112,6 +1783,13 @@ class BudgetApp(QMainWindow):
             self.tab_simple_money: self.tab_simple_money.refresh,
             self.tab_simple_plans: self.tab_simple_plans.refresh,
             self.tab_simple_reports: self.tab_simple_reports.refresh,
+            self.tab_simple_sync: self.tab_simple_sync.refresh,
+            self.tab_simple_investments: self.tab_simple_investments.refresh,
+            self.tab_simple_taxes: self.tab_simple_taxes.refresh,
+            self.tab_simple_settings: self.tab_simple_settings.refresh,
+            # Both Settings screens persist one shared section; whichever is
+            # shown must re-read it so the other mode's change is not stale.
+            self.tab_settings: self.tab_settings.refresh,
         }
 
         widget = self.stacked_widget.widget(index)
@@ -1137,6 +1815,10 @@ class BudgetApp(QMainWindow):
             self.tab_simple_money.refresh()
         if self.is_simple_mode and hasattr(self, 'tab_simple_plans'):
             self.tab_simple_plans.refresh()
+        if self.is_simple_mode and hasattr(self, 'tab_simple_investments'):
+            self.tab_simple_investments.refresh()
+        if self.is_simple_mode and hasattr(self, 'tab_simple_taxes'):
+            self.tab_simple_taxes.refresh()
 
     def showEvent(self, event):
         """Clamp window to screen bounds after realization to prevent Windows overflow."""
@@ -1205,8 +1887,9 @@ class BudgetApp(QMainWindow):
         self.refresh_accounts_table()
 
     def refresh_accounts_table(self):
-        base = self.gl.base_currency
-        has_foreign = any(a.currency != base for a in self.gl.accounts.values())
+        gl = self.tab_accounts.ledger
+        base = gl.base_currency
+        has_foreign = any(a.currency != base for a in gl.accounts.values())
 
         # The table stays exactly as it was for a base-currency-only ledger.
         # Currency and balance columns appear only once a foreign account exists.
@@ -1222,8 +1905,8 @@ class BudgetApp(QMainWindow):
                 self.accounts_table.setHorizontalHeaderLabels(["Account Name", "Type"])
                 setup_table_headers(self.accounts_table, [0.7, 0.3])
 
-        self.accounts_table.setRowCount(len(self.gl.accounts))
-        for row, (name, acc) in enumerate(sorted(self.gl.accounts.items())):
+        self.accounts_table.setRowCount(len(gl.accounts))
+        for row, (name, acc) in enumerate(sorted(gl.accounts.items())):
             self.accounts_table.setItem(row, 0, QTableWidgetItem(name))
             self.accounts_table.setItem(row, 1, QTableWidgetItem(acc.account_type))
             if not has_foreign:
@@ -1278,6 +1961,7 @@ class BudgetApp(QMainWindow):
         self.refresh_balance_sheet()
 
     def add_new_account(self):
+        gl = self.tab_accounts.ledger
         dialog = QDialog(self)
         dialog.setWindowTitle("Add New Account")
         layout = QVBoxLayout(dialog)
@@ -1327,7 +2011,7 @@ class BudgetApp(QMainWindow):
             except ValueError as e:
                 QMessageBox.warning(self, "Error", str(e))
                 return
-            ok, msg = self.gl.create_account(name, acc_type, currency=currency)
+            ok, msg = gl.create_account(name, acc_type, currency=currency)
             if ok:
                 self.refresh_accounts_table()
                 self.refresh_account_combos()
@@ -1336,12 +2020,13 @@ class BudgetApp(QMainWindow):
                 QMessageBox.warning(self, "Error", msg)
 
     def delete_selected_account(self):
+        gl = self.tab_accounts.ledger
         selected = self.accounts_table.selectedItems()
         if not selected:
             QMessageBox.information(self, "No selection", "Please select an account to delete.")
             return
         name = selected[0].text()
-        ok, msg = self.gl.delete_account(name)
+        ok, msg = gl.delete_account(name)
         if ok:
             self.refresh_accounts_table()
             self.refresh_account_combos()
@@ -1350,13 +2035,14 @@ class BudgetApp(QMainWindow):
             QMessageBox.warning(self, "Error", msg)
 
     def edit_selected_account(self):
+        gl = self.tab_accounts.ledger
         selected = self.accounts_table.selectedItems()
         if not selected:
             QMessageBox.information(self, "No selection", "Please select an account to edit.")
             return
 
         old_name = selected[0].text()
-        acc = self.gl.accounts.get(old_name)
+        acc = gl.accounts.get(old_name)
         if not acc:
             return
 
@@ -1409,11 +2095,11 @@ class BudgetApp(QMainWindow):
                 QMessageBox.warning(self, "Error", "Account name cannot be empty.")
                 return
 
-            ok, msg = self.gl.update_account(old_name, new_name, new_type)
+            ok, msg = gl.update_account(old_name, new_name, new_type)
             if ok and not currency_locked:
                 new_currency = self._currency_from_picker(currency_combo, new_type)
                 if new_currency != acc.currency:
-                    ok_c, msg_c = self.gl.set_account_currency(new_name, new_currency)
+                    ok_c, msg_c = gl.set_account_currency(new_name, new_currency)
                     if not ok_c:
                         QMessageBox.warning(self, "Currency Not Changed", msg_c)
             if ok:
@@ -1495,26 +2181,27 @@ class BudgetApp(QMainWindow):
         self.refresh_overview()
 
     def refresh_overview(self):
+        gl = self.tab_overview.ledger
         today = QDate.currentDate()
         month = today.toString("yyyy-MM")
 
         # 1. Fetch Data
-        report = self.gl.monthly_income_expense_report(today.year(), today.month())
-        budgets = [b for b in self.gl.get_all_budgets() if b.month == month]
-        spending = self.gl.spending_by_category(month)
-        unreconciled_count = len(self.gl.get_unreconciled_transactions())
+        report = gl.monthly_income_expense_report(today.year(), today.month())
+        budgets = [b for b in gl.get_all_budgets() if b.month == month]
+        spending = gl.spending_by_category(month)
+        unreconciled_count = len(gl.get_unreconciled_transactions())
 
         # 2. Prepare Recent Transactions (Pre-calculate display amounts)
         recent_txs_data = []
-        for tx in list(reversed(self.gl.transactions[-10:])):
+        for tx in list(reversed(gl.transactions[-10:])):
             recent_txs_data.append({
                 "date": tx.date,
                 "description": tx.description,
-                "amount": get_transaction_display_amount(self.gl, tx)
+                "amount": get_transaction_display_amount(gl, tx)
             })
 
         # 3. Prepare Backup Snippet (Kept in UI layer as it touches BackupManager)
-        backup_color, backup_msg = self.backup_manager.get_backup_health(len(self.gl.transactions))
+        backup_color, backup_msg = self.backup_manager.get_backup_health(len(gl.transactions))
         backup_html_snippet = f'<font color="{backup_color}" size="4">●</font>&nbsp;&nbsp;{backup_msg}'
 
         # 4. Render and Display
@@ -1565,8 +2252,9 @@ class BudgetApp(QMainWindow):
 
     def refresh_balance_sheet(self):
         # 1. Fetch both the accounting totals and the presentation grouping.
-        bs = self.gl.balance_sheet()
-        grouped = self.gl.get_accounts_grouped_for_report()
+        gl = self.tab_balance.ledger
+        bs = gl.balance_sheet()
+        grouped = gl.get_accounts_grouped_for_report()
 
         # 2. Render. simple_mode is False today; when the mode flag lands,
         # replace it with self.is_simple_mode (or wherever the flag lives).
@@ -1588,14 +2276,14 @@ class BudgetApp(QMainWindow):
             """
             html = dark_css + html
 
-        html += self._foreign_accounts_html()
+        html += self._foreign_accounts_html(gl)
         self.balance_text.setHtml(html)
 
-    def _foreign_accounts_html(self) -> str:
+    def _foreign_accounts_html(self, gl) -> str:
         """Native balance and carrying value of every foreign-currency account.
         Empty (so the balance sheet is unchanged) when there are none."""
-        base = self.gl.base_currency
-        foreign = [(n, a) for n, a in sorted(self.gl.accounts.items()) if a.currency != base]
+        base = gl.base_currency
+        foreign = [(n, a) for n, a in sorted(gl.accounts.items()) if a.currency != base]
         if not foreign:
             return ""
         rows = "".join(
@@ -1619,6 +2307,8 @@ class BudgetApp(QMainWindow):
 
     def _run_silent_auto_backup(self, trigger: str = "close"):
         """Creates a timestamped encrypted backup in ~/BudgetData/backups/ and prunes backups older than 30 days."""
+        if getattr(self, "_tour_parts", None) is not None:
+            return
         try:
             backup_dir = str(BACKUP_DIR)
             os.makedirs(backup_dir, exist_ok=True)
@@ -1712,6 +2402,17 @@ class BudgetApp(QMainWindow):
 
         if hasattr(self, 'test_manager'):
             self.test_manager.cleanup()
+        parts = getattr(self, "_tour_parts", None)
+        if parts is not None:
+            self._tour_parts = None
+            try:
+                parts["overlay"].hide_overlay()
+            except Exception:
+                pass
+            try:
+                parts["session"].close()
+            except Exception:
+                logger.warning("Practice session could not be closed", exc_info=True)
         self._run_silent_auto_backup("close")
 
         try:
