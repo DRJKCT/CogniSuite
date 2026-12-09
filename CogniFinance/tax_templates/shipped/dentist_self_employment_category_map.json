@@ -1,0 +1,97 @@
+{
+  "self_employment": [
+    "REPLACE_WITH_YOUR_INCOME_ACCOUNT",
+    {
+      "account": "RCDSO Dues",
+      "sign": -1
+    },
+    {
+      "account": "CDA Membership",
+      "sign": -1
+    },
+    {
+      "account": "Ontario Dental Association",
+      "sign": -1
+    },
+    {
+      "account": "Other Professional Dues",
+      "sign": -1
+    },
+    {
+      "account": "Malpractice Insurance",
+      "sign": -1
+    },
+    {
+      "account": "Liability Insurance",
+      "sign": -1
+    },
+    {
+      "account": "CE Courses",
+      "sign": -1
+    },
+    {
+      "account": "Conferences & Seminars",
+      "sign": -1
+    },
+    {
+      "account": "CE Travel & Accommodation",
+      "sign": -1
+    },
+    {
+      "account": "Books & Materials (CE)",
+      "sign": -1
+    },
+    {
+      "account": "Loupes & Personal Instruments",
+      "sign": -1
+    },
+    {
+      "account": "Clinical Software & Subscriptions",
+      "sign": -1
+    },
+    {
+      "account": "Work Laptop & Hardware",
+      "sign": -1
+    },
+    {
+      "account": "Accounting & Tax Preparation",
+      "sign": -1
+    },
+    {
+      "account": "Legal Fees",
+      "sign": -1
+    },
+    {
+      "account": "Consulting Fees",
+      "sign": -1
+    },
+    {
+      "account": "Vehicle Fuel",
+      "sign": -1
+    },
+    {
+      "account": "Vehicle Maintenance",
+      "sign": -1
+    },
+    {
+      "account": "Vehicle Parking & Tolls",
+      "sign": -1
+    },
+    {
+      "account": "Vehicle Insurance (Business Portion)",
+      "sign": -1
+    },
+    {
+      "account": "Cell Phone (Business Portion)",
+      "sign": -1
+    },
+    {
+      "account": "Home Office Expenses",
+      "sign": -1
+    },
+    {
+      "account": "Bank Charges & Fees",
+      "sign": -1
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "cognifinance_tax_template": 5,
+  "template_type": "income_module",
+  "template_id": "canada_self_employment",
+  "display_name": {
+    "en": "Self-employment (net business income)"
+  },
+  "description": {
+    "en": "Net self-employment income: revenue less deductible business expenses, as ONE bucket. In your profile's category map, list your revenue accounts normally and each deductible expense account as {\"account\": \"<name>\", \"sign\": -1} so expenses subtract. The federal CPP (Self-Employed) and CPP2 (Self-Employed) levies apply to this bucket. A net business loss for the year is clamped to zero with a warning and is NOT used to offset other income. Does NOT model: the deduction for half of self-employed CPP, GST/HST, capital cost allowance, or the business-use-of-home and vehicle allocation rules (record only the deductible portion in your accounts). Verify before relying on it."
+  },
+  "valid_from": 2026,
+  "buckets": {
+    "self_employment": {
+      "primitive": "inclusion_rate",
+      "rate": 1.0,
+      "label": {
+        "en": "Net self-employment income"
+      }
+    }
+  }
+}

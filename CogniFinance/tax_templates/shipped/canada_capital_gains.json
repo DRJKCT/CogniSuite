@@ -1,0 +1,18 @@
+{
+  "cognifinance_tax_template": 5,
+  "template_type": "income_module",
+  "template_id": "canada_capital_gains",
+  "display_name": "Capital gains",
+  "description": "Net capital gains (and losses) from selling investments and crypto. Half of a net gain is taxable. A net loss cannot reduce other income; it carries forward and is applied against later capital gains. Gains inside registered accounts (TFSA, RRSP, etc.) are left out when those accounts are flagged as sheltered.",
+  "valid_from": 2026,
+  "buckets": {
+    "capital_gains": {
+      "label": {
+        "en": "Net capital gains (losses)"
+      },
+      "primitive": "inclusion_rate",
+      "rate": 0.5,
+      "carryforward_in": "net_capital_loss"
+    }
+  }
+}

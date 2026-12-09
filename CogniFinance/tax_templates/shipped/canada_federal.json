@@ -5,6 +5,16 @@
   "display_name": "Federal (2026)",
   "description": "Federal income tax brackets, Basic Personal Amount, and CPP / CPP2 / EI levies for the 2026 tax year.",
   "tax_year": 2026,
+  "carryforwards": [
+    {
+      "name": "net_capital_loss",
+      "label": {
+        "en": "Net capital loss (before inclusion rate)"
+      },
+      "source": "negative_bucket",
+      "bucket": "capital_gains"
+    }
+  ],
   "federal_brackets": [
     {
       "threshold": 0,
