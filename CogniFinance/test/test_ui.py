@@ -6,11 +6,12 @@ from PyQt6.QtWidgets import QApplication, QDialog, QComboBox, QLineEdit, QTableW
 app = QApplication([])
 
 # config with the names ui_main wants; everything else it imports is stubbed
-cfg = types.ModuleType("config"); cfg.BACKUP_DIR = "/tmp"; cfg.NOTIFICATIONS_PATH = "/tmp/n.json"; cfg.UI_CONFIG_PATH = "/tmp/u.json"
+cfg = types.ModuleType("config"); cfg.BACKUP_DIR = "/tmp"; cfg.NOTIFICATIONS_PATH = "/tmp/n.json"; cfg.UI_CONFIG_PATH = "/tmp/u.json"; cfg.APP_VERSION = "0.9.73"
 sys.modules["config"] = cfg
 # settings_tab's own helpers
 for name, attrs in {"price_fetch_settings": {"PriceFetchSettingsGroup": type("P", (QWidget,), {"__init__": lambda s, gl: QWidget.__init__(s)})},
-                    "ui_config": {"load_section": lambda s: {}, "update_section": lambda s, v: None},
+                    "ui_config": {"load_section": lambda s: {}, "update_section": lambda s, v: None,
+                                  "AUTO_LOCK_PASSPHRASE_KEY": "auto_lock_requires_passphrase"},
                     "simple_mode": {"load_simple_mode": lambda: False, "describe_unsimplified": lambda: ""}}.items():
     m = types.ModuleType(name); m.__dict__.update(attrs); sys.modules[name] = m
 for name in ["qrcode", "html_renderers", "parser_integration", "tax_manager", "pdf_import", "notification_center",
@@ -19,7 +20,8 @@ for name in ["qrcode", "html_renderers", "parser_integration", "tax_manager", "p
              "ui_transactions_tab", "budgets_tab", "add_edit_tab", "import_manager", "sync_tab", "reports_tab",
              "reconcile_tab", "matplotlib", "matplotlib.backends", "matplotlib.backends.backend_qtagg",
              "matplotlib.figure", "recurring_tab", "shell_config", "simple_home_tab", "simple_money_tab",
-             "simple_plans_tab", "simple_reports_tab", "ui_helpers"]:
+             "simple_plans_tab", "simple_reports_tab", "simple_investments_tab",
+             "simple_tax_tab", "ui_helpers"]:
     sys.modules[name] = MagicMock()
 
 import ledger, ui_main
@@ -34,6 +36,7 @@ class Fake(QWidget):   # just enough of BudgetApp for the methods under test
 f = Fake()
 f.gl = g
 f.accounts_table = QTableWidget()
+f.tab_accounts = types.SimpleNamespace(ledger=g)
 f._accounts_table_wide = False
 f.tab_rules = MagicMock(); f.tab_transactions = MagicMock(); f.tab_transactions2 = MagicMock(); f.tab_budgets = MagicMock()
 f.refresh_overview = MagicMock(); f.refresh_balance_sheet = MagicMock()
@@ -44,7 +47,7 @@ for m in ("refresh_accounts_table", "refresh_account_combos", "_currency_picker"
 # 1. base-only ledger: the table is exactly the old two-column layout
 f.accounts_table.setColumnCount(2); f.refresh_accounts_table()
 assert f.accounts_table.columnCount() == 2 and not f._accounts_table_wide
-assert f._foreign_accounts_html() == ""
+assert f._foreign_accounts_html(g) == ""
 
 # dialogs: drive them by finding their widgets
 dialogs = []
@@ -90,7 +93,7 @@ usd_row = [r for r in range(t.rowCount()) if t.item(r, 0).text() == "USD Savings
 assert "1,300.00 CAD" in t.item(usd_row, 3).toolTip()
 
 # 4. balance sheet block
-h = f._foreign_accounts_html()
+h = f._foreign_accounts_html(g)
 assert "USD Savings" in h and "1,000.00 USD" in h and "1,300.00 CAD" in h and "not revalued" in h
 
 # 5. edit dialog: currency locked once the account has entries; free before that
@@ -118,6 +121,6 @@ assert f.tab_budgets.refresh_account_dropdown.called and f.tab_transactions2.ref
 
 # 7. settings tab -> app refresh wiring
 f._on_base_currency_changed("EUR"); assert f.refresh_overview.called and f.refresh_balance_sheet.called
-src = open("ui_main.py").read()
+src = open("ui_main.py", encoding="utf-8").read()
 assert "base_currency_changed.connect(self._on_base_currency_changed)" in src
 print("UI TESTS PASSED")

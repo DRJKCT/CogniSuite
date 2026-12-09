@@ -42,9 +42,13 @@ class Acct:
     def __init__(self, account_type, balance="0.00", report_line=None):
         self.account_type = account_type
         self.report_line = report_line
+        self.currency = "CAD"          # the fake books are all one currency
         self._balance = D(balance)
 
     def get_balance(self):
+        return self._balance
+
+    def get_native_balance(self):
         return self._balance
 
 
@@ -52,6 +56,7 @@ class HomeFake(FakeLedger):
     def __init__(self):
         super().__init__()
         self.transactions = []
+        self.base_currency = "CAD"
 
     def add_account(self, name, account_type, balance="0.00", report_line=None):
         self.accounts[name] = Acct(account_type, balance, report_line)

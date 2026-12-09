@@ -90,10 +90,13 @@ def test_home_opens_the_simple_home_screen():
 
 
 def test_mobile_sync_is_a_main_destination_not_an_advanced_one():
-    """The phone apps can only connect through this screen."""
-    assert "Mobile Sync" not in ADVANCED_TARGETS
-    entry = shell_config.entry_for_target(True, False, "Mobile Sync")
+    """The phone apps can only connect through this screen (Simple Sync in Simple Mode)."""
+    # In Simple Mode, the Simple Sync screen is the main destination
+    assert "Simple Sync" not in ADVANCED_TARGETS
+    entry = shell_config.entry_for_target(True, False, "Simple Sync")
     assert entry is not None and entry.group == shell_config.GROUP_MAIN
+    # Pro Mobile Sync is behind advanced screens
+    assert "Mobile Sync" in ADVANCED_TARGETS
 
 
 def test_money_opens_the_simple_money_screen():
@@ -126,7 +129,26 @@ def test_settings_is_last_in_simple():
 
 def test_simple_main_destinations_come_first():
     labels = [e.label for e in sidebar_entries(True, False)]
-    assert labels[:5] == ["Home", "Money", "Plans", "Reports", "Mobile Sync"]
+    assert labels[:7] == ["Home", "Money", "Plans", "Reports", "Investments",
+                          "Taxes", "Mobile Sync"]
+
+
+def test_simple_taxes_opens_its_own_screen_and_pros_stays_reachable():
+    entry = shell_config.entry_for_target(True, False, "Simple Taxes")
+    assert entry is not None and entry.label == "Taxes" and not entry.placeholder
+    # The Pro Taxes screen is not in the plain Simple view...
+    assert not shell_config.is_reachable(True, False, "Taxes")
+    # ...but is reachable one click away behind "Show advanced screens".
+    assert shell_config.is_reachable(True, True, "Taxes")
+
+
+def test_simple_investments_opens_its_own_screen_and_pros_stays_reachable():
+    entry = shell_config.entry_for_target(True, False, "Simple Investments")
+    assert entry is not None and entry.label == "Investments" and not entry.placeholder
+    # The Pro Investments screen is not in the plain Simple view...
+    assert not shell_config.is_reachable(True, False, "Investments")
+    # ...but is reachable one click away behind "Show advanced screens".
+    assert shell_config.is_reachable(True, True, "Investments")
 
 
 def test_home_target_exists_in_both_modes():
