@@ -1,6 +1,6 @@
 """
 notification_widgets.py ver 0.2
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 UI layer: a small always-present bell icon whose badge reflects
 `unresolved_count()`, and a popover panel listing individual

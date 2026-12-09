@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 
 import price_fetch
+from settings_tab import ThemedComboBox
 
 _NONE_LABEL = "(none selected)"
 
@@ -51,7 +52,7 @@ class PriceFetchSettingsGroup(QGroupBox):
 
         form = QFormLayout()
 
-        self.stock_combo = QComboBox()
+        self.stock_combo = ThemedComboBox()
         self.stock_combo.currentIndexChanged.connect(self._on_stock_changed)
         form.addRow("Stock provider:", self.stock_combo)
 
@@ -73,7 +74,7 @@ class PriceFetchSettingsGroup(QGroupBox):
         self.key_label = QLabel("API key:")
         form.addRow(self.key_label, self.key_widget)
 
-        self.crypto_combo = QComboBox()
+        self.crypto_combo = ThemedComboBox()
         self.crypto_combo.currentIndexChanged.connect(self._on_crypto_changed)
         form.addRow("Crypto provider:", self.crypto_combo)
 
@@ -235,3 +236,8 @@ class PriceFetchSettingsGroup(QGroupBox):
             return
         self.key_edit.clear()
         self._refresh_dependent()
+
+    def set_dark_mode(self, is_dark: bool):
+        """Update theme for all ThemedComboBox instances."""
+        for combo in self.findChildren(ThemedComboBox):
+            combo.set_dark_theme(is_dark)

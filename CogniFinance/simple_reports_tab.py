@@ -1,5 +1,5 @@
 # simple_reports_tab.py ver 0.2
-# For CogniFinance ver 0.9.67
+# For CogniFinance ver 0.9.73
 # Simple Mode Reports screen: statements + charts in one place.
 # Same builders, same ChartFactory, same export functions as Pro.
 # Everything is read-only here — no ledger writes.
@@ -32,6 +32,7 @@ from report_builders import (
 from graphs import ChartFactory
 import html_renderers
 from simple_theme import LIGHT, DARK, stylesheet
+from settings_tab import ThemedComboBox
 
 
 REPORTS = [
@@ -78,6 +79,11 @@ class SimpleReportsTab(QWidget):
     def set_dark_mode(self, is_dark: bool):
         self.is_dark_mode = bool(is_dark)
         self._theme = DARK if is_dark else LIGHT
+        # Update combo box popup palettes
+        for combo in (self.report_type_combo, self.report_compare_mode_combo,
+                      self.chart_type_combo, self.timeframe_combo, self.category_combo):
+            if hasattr(combo, 'set_dark_theme'):
+                combo.set_dark_theme(self.is_dark_mode)
         self.refresh()
 
     def _card(self, title: str, tooltip: str = ""):
@@ -109,7 +115,7 @@ class SimpleReportsTab(QWidget):
         self.setStyleSheet(stylesheet(t, "ReportsPage") + f"""
             QTextEdit {{ background: {t['card']}; color: {t['text']};
                          border: 1px solid {t['border']}; border-radius: 8px; padding: 6px; }}
-            QCheckBox {{ color: {t['text']}; }}
+            QCheckBox {{ background: {t['card']}; color: {t['text']}; }}
         """)
 
     @staticmethod
@@ -163,7 +169,7 @@ class SimpleReportsTab(QWidget):
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(QLabel("Type"))
-        self.report_type_combo = QComboBox()
+        self.report_type_combo = ThemedComboBox()
         for label, key in REPORTS:
             self.report_type_combo.addItem(label, key)
         self.report_type_combo.currentIndexChanged.connect(self._on_report_type_changed)
@@ -199,7 +205,7 @@ class SimpleReportsTab(QWidget):
         self.report_compare_checkbox = QCheckBox("Compare")
         self.report_compare_checkbox.toggled.connect(self._refresh_statement)
         row.addWidget(self.report_compare_checkbox)
-        self.report_compare_mode_combo = QComboBox()
+        self.report_compare_mode_combo = ThemedComboBox()
         self.report_compare_mode_combo.currentIndexChanged.connect(self._refresh_statement)
         self._shrinkable(self.report_compare_mode_combo)
         row.addWidget(self.report_compare_mode_combo, 1)
@@ -224,7 +230,7 @@ class SimpleReportsTab(QWidget):
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(QLabel("Chart"))
-        self.chart_type_combo = QComboBox()
+        self.chart_type_combo = ThemedComboBox()
         for label, key in CHARTS:
             self.chart_type_combo.addItem(label, key)
         self.chart_type_combo.currentIndexChanged.connect(self._on_chart_type_changed)
@@ -237,7 +243,7 @@ class SimpleReportsTab(QWidget):
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(QLabel("Timeframe"))
-        self.timeframe_combo = QComboBox()
+        self.timeframe_combo = ThemedComboBox()
         for label, key in TIMEFRAMES:
             self.timeframe_combo.addItem(label, key)
         self.timeframe_combo.currentIndexChanged.connect(self._on_timeframe_changed)
@@ -288,7 +294,7 @@ class SimpleReportsTab(QWidget):
         row.setSpacing(8)
         self.category_label = QLabel("Category")
         row.addWidget(self.category_label)
-        self.category_combo = QComboBox()
+        self.category_combo = ThemedComboBox()
         self.category_combo.addItem("All Expenses", None)
         for name, acc in sorted(self.gl.accounts.items()):
             if acc.account_type == "Expense":

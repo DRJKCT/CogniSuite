@@ -205,6 +205,107 @@ def consume_specific_lots(
     return MatchResult(consumptions=consumptions, remaining_lots=remaining_lots)
 
 
+SELECTION_ORDERS = ("fifo", "lifo", "hifo")
+
+
+def select_lots(lots: List[Lot], quantity: Decimal, order: str = "fifo") -> List[Tuple[str, Decimal]]:
+    """Suggest a (lot_id, quantity) selection for a specific-lot sale.
+
+    A convenience for UIs that let a person pick lots by hand: it fills
+    in a starting point they can then adjust. `order` is which lots to
+    take from first -- "fifo" (oldest), "lifo" (newest) or "hifo"
+    (highest unit cost first, ties oldest first). The result feeds
+    consume_specific_lots() directly. Pure: inputs aren't mutated, and
+    nothing here claims any order is permitted for a given jurisdiction.
+    """
+    if order not in SELECTION_ORDERS:
+        raise LotMatcherError(f"Unknown selection order '{order}'.")
+    if quantity <= ZERO:
+        raise LotMatcherError("Quantity to select must be positive.")
+    available = _total_quantity(lots)
+    if quantity > available:
+        raise LotMatcherError(f"Cannot select {quantity} units; only {available} available.")
+
+    if order == "fifo":
+        ordered = sorted(lots, key=_fifo_sort_key)
+    elif order == "lifo":
+        ordered = sorted(lots, key=_fifo_sort_key, reverse=True)
+    else:
+        ordered = sorted(lots, key=lambda l: (-l.cost_basis_per_unit,) + _fifo_sort_key(l))
+
+    remaining = quantity
+    picked = {}
+    for lot in ordered:
+        if remaining <= ZERO:
+            break
+        take = min(lot.quantity, remaining)
+        if take > ZERO:
+            picked[lot.id] = take
+            remaining -= take
+    # Report in the caller's lot order, which is what a table shows.
+    return [(lot.id, picked[lot.id]) for lot in lots if lot.id in picked]
+
+
+# Id given to the single merged lot an average-cost (ACB) position holds.
+POOL_LOT_ID = "ACB-POOL"
+
+
+def pool_lots(lots: List[Lot], pool_id: str = POOL_LOT_ID) -> Optional[Lot]:
+    """Merge `lots` into ONE lot at their weighted-average cost -- the
+    state an average-cost (ACB) position is always in. Quantity is the
+    sum; total cost is preserved exactly (sum of quantity x unit cost),
+    so only the per-unit figure carries division rounding.
+
+    `date_acquired` of the pool is the date of its most recent
+    contribution, NOT an acquisition date in any tax sense (an average
+    has none). It exists so callers can tell whether a corporate action
+    dated D predates everything in the pool. Returns None when there is
+    nothing (or only empty lots) to pool. Pure: inputs aren't mutated."""
+    live = [lot for lot in lots if lot.quantity > ZERO]
+    if not live:
+        return None
+    total_qty = _total_quantity(live)
+    total_cost = sum((lot.quantity * lot.cost_basis_per_unit for lot in live), ZERO)
+    return Lot(
+        id=pool_id,
+        date_acquired=max(lot.date_acquired for lot in live),
+        quantity=total_qty,
+        cost_basis_per_unit=total_cost / total_qty,
+    )
+
+
+def consume_average(lots: List[Lot], quantity_to_consume: Decimal, proceeds_per_unit: Decimal,
+                    pool_id: str = POOL_LOT_ID) -> MatchResult:
+    """Consume `quantity_to_consume` units at the weighted-average cost
+    of everything held (Canada's ACB; also France's portfolio-average).
+
+    Whatever lots are passed are first treated as one pool, so this works
+    whether the caller already keeps a single pooled lot or still has
+    several. The result has exactly one Consumption (the pool), and
+    `remaining_lots` holds the leftover as a single pooled lot at the
+    SAME unit cost (selling never changes the average), or nothing when
+    the pool is used up. No jurisdiction knowledge: whether average cost
+    is the right method is the caller's / template layer's decision."""
+    if quantity_to_consume <= ZERO:
+        raise LotMatcherError("Quantity to consume must be positive.")
+    pool = pool_lots(lots, pool_id)
+    available = pool.quantity if pool else ZERO
+    if quantity_to_consume > available:
+        raise LotMatcherError(
+            f"Cannot consume {quantity_to_consume} units; only {available} available."
+        )
+    consumption = Consumption(
+        lot_id=pool.id,
+        date_acquired=pool.date_acquired,
+        quantity=quantity_to_consume,
+        cost_basis_per_unit=pool.cost_basis_per_unit,
+        proceeds_per_unit=proceeds_per_unit,
+    )
+    leftover = pool.quantity - quantity_to_consume
+    remaining = [Lot(pool.id, pool.date_acquired, leftover, pool.cost_basis_per_unit)] if leftover > ZERO else []
+    return MatchResult(consumptions=[consumption], remaining_lots=remaining)
+
+
 def average_cost(lots: List[Lot]) -> Decimal:
     """Weighted-average cost per unit across open lots -- for jurisdictions
     (Canada's ACB, France's portfolio-average) whose template layer wants

@@ -1,7 +1,7 @@
 # reports_tab.py
 """
 reports_tab.py ver 2.1
-For CogniFinance ver 0.9.6
+For CogniFinance ver 0.9.73
 Financial statements on the Reports tab: Income Statement (P&L) and
 Balance Sheet, each with optional prior-period comparison.
 """

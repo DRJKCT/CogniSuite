@@ -1,6 +1,6 @@
 """
 shell_config.py ver 0.1
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 Which sidebar entries each mode shows, and where they go.
 
@@ -33,7 +33,7 @@ PRO_TABS: List[str] = [
 
 # Screens that exist only for Simple Mode. They are appended to the END of
 # the stacked widget (after every Pro screen) so no existing index moves.
-SIMPLE_ONLY_SCREENS: List[str] = ["Simple Home", "Simple Money", "Plans"]
+SIMPLE_ONLY_SCREENS: List[str] = ["Simple Home", "Simple Money", "Plans", "Simple Reports", "Simple Sync", "Simple Settings", "Simple Investments", "Simple Taxes"]
 
 #: Every screen in the stacked widget, in stack order.
 ALL_SCREENS: List[str] = PRO_TABS + SIMPLE_ONLY_SCREENS
@@ -69,19 +69,15 @@ _SIMPLE_MAIN = [
     SidebarEntry("Money", "Simple Money"),
     SidebarEntry("Plans", "Plans"),
     SidebarEntry("Reports", "Simple Reports"),
+    SidebarEntry("Investments", "Simple Investments"),
+    SidebarEntry("Taxes", "Simple Taxes"),
     # Pairing a phone is how the mobile apps connect at all, so it cannot
     # sit behind "Show advanced screens".
-    SidebarEntry("Mobile Sync", "Mobile Sync", placeholder=True,
-                 note="This is the full sync screen. A simpler version is planned."),
-    SidebarEntry("Settings", "Settings"),
+    SidebarEntry("Mobile Sync", "Simple Sync"),
+    SidebarEntry("Settings", "Simple Settings"),
 ]
 
-_SIMPLE_FULL_LAYOUT = [
-    SidebarEntry("Investments", "Investments", GROUP_FULL_LAYOUT,
-                 placeholder=True, note=_FULL_NOTE),
-    SidebarEntry("Taxes", "Taxes", GROUP_FULL_LAYOUT,
-                 placeholder=True, note=_FULL_NOTE),
-]
+_SIMPLE_FULL_LAYOUT = []
 
 _SIMPLE_MORE = [
     # Pro screens that Home and Money replace stay one click away.
@@ -89,11 +85,18 @@ _SIMPLE_MORE = [
     SidebarEntry("Full transactions", "Transactions", GROUP_MORE),
     SidebarEntry("Full add/edit", "Add/Edit", GROUP_MORE),
     SidebarEntry("Full budgets", "Budgets", GROUP_MORE),
+    SidebarEntry("Full reports", "Reports", GROUP_MORE),
+    SidebarEntry("Full investments", "Investments", GROUP_MORE),
+    SidebarEntry("Full taxes", "Taxes", GROUP_MORE),
 ] + [
     SidebarEntry(name, name, GROUP_MORE) for name in (
         "Reconciliation", "Recurring", "Charts", "Accounts",
         "Balance Sheet", "Category Rules", "Logs", "Audit Log",
     )
+] + [
+    # Full Mobile Sync and Full Settings go last so Settings is the final entry
+    SidebarEntry("Full Mobile Sync", "Mobile Sync", GROUP_MORE),
+    SidebarEntry("Full Settings", "Settings", GROUP_MORE),
 ]
 
 _SIMPLE_FOOTER = []

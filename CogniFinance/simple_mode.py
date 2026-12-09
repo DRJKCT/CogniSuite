@@ -1,6 +1,6 @@
 """
 simple_mode.py ver 0.1
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 The app-wide presentation policy behind CogniFinance's Simple Mode.
 
@@ -144,15 +144,15 @@ TAB_MODE_REGISTRY: Dict[str, Tuple[str, str]] = {
         STATUS_PENDING,
         _PENDING_REASON,
     ),
-    # Placeholder for now: the full calculator is shown in Simple Mode
-    # until a simpler version exists. Pending, not exempt.
+    # Simple Mode has its own card-based Taxes screen (simple_tax_tab.py)
+    # backed by the same engine, so the Pro tab no longer stands in for it.
     "Taxes": (
-        STATUS_PENDING,
-        _PENDING_REASON,
+        STATUS_SIMPLIFIED,
+        "",
     ),
     "Mobile Sync": (
-        STATUS_PENDING,
-        _PENDING_REASON,
+        STATUS_SIMPLIFIED,
+        "Card-based UI with all controls visible; full progressive disclosure follow-up planned.",
     ),
     "Logs": (
         STATUS_PENDING,
@@ -166,8 +166,8 @@ TAB_MODE_REGISTRY: Dict[str, Tuple[str, str]] = {
         "always shows everything.",
     ),
     "Settings": (
-        STATUS_PENDING,
-        _PENDING_REASON,
+        STATUS_SIMPLIFIED,
+        "Card-based UI with all controls visible; full progressive disclosure follow-up planned.",
     ),
 }
 

@@ -1,6 +1,6 @@
 """
 crypto_envelope.py ver 2.0
-For CogniFinance ver 0.9.0
+For CogniFinance ver 0.9.73
 Handles the DEK/KEK envelope architecture.
 The heavy cryptographic lifting (Argon2id KDF, AES-GCM, mlock, zeroization)
 is now handled entirely by the compiled Rust core (`cogni_vault`).

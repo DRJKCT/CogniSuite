@@ -1,6 +1,6 @@
 """
 simple_home_tab.py ver 0.1
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 Simple Mode's Home screen: where do I stand, what happened lately, and
 a quick way to add something.
@@ -27,10 +27,19 @@ from PyQt6.QtWidgets import (
 
 import home_data
 from budget_summary import STATE_OVERSPENT
+from currency import currency_decimals
 from ledger import ZERO
 from quick_add import QuickAddBody
 
 from simple_theme import LIGHT, DARK, fmt_money, stylesheet   # noqa: E402
+
+
+def _fmt_native(amount: Decimal, currency: str, signed: bool = False) -> str:
+    """'1,000.00 USD' in the account's own currency, with that currency's decimals."""
+    text = f"{abs(amount):,.{currency_decimals(currency)}f} {currency}"
+    if amount < 0:
+        return "-" + text
+    return ("+" + text) if signed and amount > 0 else text
 
 
 def _fallback_amount(ledger, tx) -> Decimal:
@@ -335,14 +344,28 @@ class SimpleHomeTab(QWidget):
         for account in data.accounts:
             row = QHBoxLayout()
             name = QLabel(account.name)
+            # A foreign-currency account shows its own currency first (what the bank
+            # shows) with the base-currency figure beside it, muted; everything the
+            # screen totals or sorts on is still the base figure.
+            # getattr: an older home_data.py has no currency fields; the row then shows as base.
+            currency = getattr(account, "currency", None)
+            native_balance = getattr(account, "native_balance", None)
+            foreign = currency is not None and native_balance is not None
+            shown = _fmt_native(native_balance, currency) if foreign else fmt_money(account.balance)
             if account.owed:
-                value = QLabel(f"{fmt_money(account.balance)} owed")
+                value = QLabel(f"{shown} owed")
                 value.setStyleSheet(f"color: {t['negative']}; font-weight: 600; font-size: 15px;")
             else:
-                value = QLabel(fmt_money(account.balance))
+                value = QLabel(shown)
                 value.setStyleSheet("font-weight: 600; font-size: 15px;")
             row.addWidget(name)
             row.addStretch()
+            if foreign:
+                carried = QLabel(fmt_money(account.balance))
+                carried.setObjectName("Muted")
+                carried.setToolTip("What this balance is carried at in your books, "
+                                   "using the exchange rate recorded on each transaction.")
+                row.addWidget(carried)
             row.addWidget(value)
             self.accounts_layout.addLayout(row)
         if data.accounts_total > len(data.accounts):
@@ -378,7 +401,13 @@ class SimpleHomeTab(QWidget):
             left.addWidget(sub)
             when = QLabel(row.date)
             when.setObjectName("Muted")
-            amount = QLabel(fmt_money(row.amount, signed=True))
+            row_currency = getattr(row, "currency", None)
+            row_native = getattr(row, "native_amount", None)
+            if row_currency is not None and row_native is not None:
+                amount = QLabel(_fmt_native(row_native, row_currency, signed=True))
+                amount.setToolTip(f"{fmt_money(row.amount, signed=True)} in your books")
+            else:
+                amount = QLabel(fmt_money(row.amount, signed=True))
             color = t["accent"] if row.amount > 0 else (t["negative"] if row.amount < 0 else t["muted"])
             amount.setStyleSheet(f"color: {color}; font-weight: 600;")
             amount.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

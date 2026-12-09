@@ -1,5 +1,5 @@
 # main.py ver 0.1
-# For CogniFinance ver 0.9.67
+# For CogniFinance ver 0.9.73
 
 import os
 import sys
@@ -51,6 +51,7 @@ from config import (
     ensure_directories, BUDGET_DIR, DB_PATH,
     UNLOCK_LOCKOUT_PATH, SECURITY_DIR, UI_CONFIG_PATH,
 )
+import ui_config
 
 from qt_material import apply_stylesheet
 
@@ -446,6 +447,23 @@ class UnlockDialog(QDialog):
         clear_lockout_state()
         super().accept()
 
+def _offer_welcome(window):
+    """First run only: ask for the view and offer its tutorial, once.
+
+    The choice and its persistence live in welcome.py; this wrapper exists
+    only so a welcome failure can never stop the app from opening. Declining
+    or closing is remembered in ui_config, so this never appears again
+    automatically; both tutorials stay available in Settings.
+    """
+    try:
+        from welcome import offer_onboarding
+
+        offer_onboarding(window)
+    except Exception as error:
+        # A welcome screen must never stop the app from opening.
+        logging.warning(f"Welcome screen could not be shown: {error}")
+
+
 def main():
     ensure_directories()
     os.makedirs(DB_DIR, exist_ok=True)
@@ -469,6 +487,7 @@ def main():
 
     db_exists = os.path.exists(DB_PATH)
     envelope_exists = ENVELOPE_PATH.exists()
+    first_run = not db_exists and not envelope_exists
 
     dek_hex = None
     save_to_keyring = False
@@ -511,16 +530,23 @@ def main():
     # SCENARIO B: Modern Setup (Envelope Exists)
     # =========================================================================
     elif envelope_exists:
-        # Try OS Keyring first
-        if keyring is not None:
-            try:
-                cached_pwd = keyring.get_password(KEYRING_SERVICE_NAME, KEYRING_KEY_NAME)
-                if cached_pwd:
-                    dek_hex = unlock_with_primary(cached_pwd).hex()
-                else:
-                    logging.info("Keyring lookup returned no cached passphrase (service=%s, username=%s).", KEYRING_SERVICE_NAME, KEYRING_KEY_NAME)
-            except Exception as e:
-                logging.warning(f"Keyring lookup/unlock failed, falling back to manual unlock: {e!r}")
+        # Try the OS keyring first -- unless the app was left locked and the
+        # strict option is on: then the cached passphrase is deliberately
+        # ignored, because a lock the keyring can answer is not a lock.
+        settings = ui_config.load_section("settings")
+        if ui_config.should_use_keyring(settings, ui_config.is_ledger_locked()):
+            if keyring is not None:
+                try:
+                    cached_pwd = keyring.get_password(KEYRING_SERVICE_NAME, KEYRING_KEY_NAME)
+                    if cached_pwd:
+                        dek_hex = unlock_with_primary(cached_pwd).hex()
+                    else:
+                        logging.info("Keyring lookup returned no cached passphrase (service=%s, username=%s).", KEYRING_SERVICE_NAME, KEYRING_KEY_NAME)
+                except Exception as e:
+                    logging.warning(f"Keyring lookup/unlock failed, falling back to manual unlock: {e!r}")
+        else:
+            logging.info("The app was locked when it last stopped; the OS keyring "
+                         "is ignored until the passphrase is entered.")
 
         if not dek_hex:
             # Prompt user for Primary Passphrase
@@ -537,6 +563,13 @@ def main():
                 dek_hex = unlock_with_primary(dialog.passphrase).hex()
                 save_to_keyring = dialog.save_to_keyring
                 passphrase_to_cache = dialog.passphrase if save_to_keyring else None
+
+        if dek_hex:
+            # The books are open now; the marker has served its purpose.
+            try:
+                ui_config.set_ledger_locked(False)
+            except Exception as error:
+                logging.warning(f"Could not clear the locked marker: {error}")
 
     # =========================================================================
     # COMPUTE WINDOW SIZE FROM SCREEN LOGICAL GEOMETRY
@@ -616,6 +649,10 @@ def main():
     win.resize(win_w, win_h)
 
     win.show()
+
+    if first_run:
+        _offer_welcome(win)
+
     sys.exit(app.exec())
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """
 simple_money_tab.py ver 0.1
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 Simple Mode's Money screen. One place for what Pro splits across the
 Add/Edit and Transactions tabs: add something, find something, fix or
@@ -27,6 +27,7 @@ import money_data
 from money_edit_dialog import MoneyEditDialog
 from quick_add import QuickAddBody
 from simple_theme import LIGHT, DARK, fmt_money, stylesheet
+from settings_tab import ThemedComboBox
 
 PAGE_SIZE = 50
 
@@ -153,15 +154,17 @@ class SimpleMoneyTab(QWidget):
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Search")
         self.search_edit.setClearButtonEnabled(True)
-        self.period_combo = QComboBox()
+        self.period_combo = ThemedComboBox()
         for label, key in money_data.PERIOD_CHOICES:
             self.period_combo.addItem(label, key)
-        self.account_combo = QComboBox()
+        self.account_combo = ThemedComboBox()
         filters.addWidget(self.search_edit, 1)
         filters.addWidget(self.period_combo)
         filters.addWidget(self.account_combo)
         self.list_layout.addLayout(filters)
         self.rows_host = QWidget()
+        self.rows_host.setObjectName("TxRowsHost")
+        self.rows_host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.rows_layout = QVBoxLayout(self.rows_host)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
         self.rows_layout.setSpacing(0)
@@ -211,6 +214,9 @@ class SimpleMoneyTab(QWidget):
     def set_dark_mode(self, is_dark: bool):
         self.is_dark_mode = bool(is_dark)
         self._theme = DARK if is_dark else LIGHT
+        for combo in (self.period_combo, self.account_combo):
+            if hasattr(combo, 'set_dark_theme'):
+                combo.set_dark_theme(self.is_dark_mode)
         self.refresh()
 
     def _apply_theme(self):

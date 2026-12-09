@@ -1,6 +1,6 @@
 """
-home_data.py ver 0.1
-For CogniFinance ver 0.9.67
+home_data.py ver 0.2
+For CogniFinance ver 0.9.73
 
 Everything the Simple Mode Home screen shows, as plain data.
 
@@ -14,6 +14,13 @@ some of its items says how many exist. ``accounts_total`` and
 "4 of 9" instead of silently cutting the list.
 
 No Qt, no formatting of money, no currency symbols.
+
+Multi-currency: ``balance`` and ``amount`` are always in the BASE currency, so
+sorting and totals never mix currencies. For a foreign-currency account (or a
+transaction with one foreign leg) the optional ``currency`` / ``native_*``
+fields carry the account's own currency and amount for the screen to show.
+They are None for base-currency items, so a base-only ledger produces exactly
+the rows it always did.
 """
 from calendar import monthrange
 from dataclasses import dataclass
@@ -34,8 +41,10 @@ EVERYDAY_TYPES = ("Asset", "Liability")
 @dataclass(frozen=True)
 class AccountRow:
     name: str
-    balance: Decimal        # the ledger's balance, always as stored
+    balance: Decimal        # the ledger's balance, always as stored (base currency)
     owed: bool              # True for liabilities: the balance is money owed
+    currency: Optional[str] = None            # the account's own currency; None = base
+    native_balance: Optional[Decimal] = None  # balance in that currency; None = base
 
 
 @dataclass(frozen=True)
@@ -44,6 +53,8 @@ class ActivityRow:
     description: str
     category: str
     amount: Decimal         # the app's display amount (signed)
+    currency: Optional[str] = None            # set when exactly one leg is foreign; None = base
+    native_amount: Optional[Decimal] = None   # that leg's amount in its own currency, same sign as `amount`
 
 
 @dataclass(frozen=True)
@@ -148,8 +159,11 @@ def _accounts(ledger, limit: int) -> Tuple[List[AccountRow], int]:
             continue
         if getattr(acc, "report_line", None) not in EVERYDAY_REPORT_LINES:
             continue
+        foreign = acc.currency != ledger.base_currency
         rows.append(AccountRow(name=name, balance=acc.get_balance(),
-                               owed=(acc.account_type == "Liability")))
+                               owed=(acc.account_type == "Liability"),
+                               currency=acc.currency if foreign else None,
+                               native_balance=acc.get_native_balance() if foreign else None))
     # Money you have first (largest first), then money you owe (largest first).
     rows.sort(key=lambda r: (r.owed, -r.balance, r.name.lower()))
     return rows[:limit], len(rows)
@@ -179,6 +193,21 @@ def _category_label(ledger, tx) -> str:
     return "Transfer"
 
 
+def _native_view(tx, amount: Decimal) -> Tuple[Optional[str], Optional[Decimal]]:
+    """(currency, native amount) when exactly one leg of the transaction is in a
+    foreign currency and the display amount is that leg's base amount; else
+    (None, None). For a transfer between currencies this is the foreign side."""
+    foreign = [l for l in tx.lines if getattr(l, "fx", None) is not None]
+    if len(foreign) != 1:
+        return None, None
+    line = foreign[0]
+    base_amount = line.dr if line.dr > ZERO else line.cr
+    if abs(amount) != base_amount:
+        return None, None
+    native = line.fx.native
+    return line.fx.currency, (native if amount >= ZERO else -native)
+
+
 def _recent(ledger, amount_fn: Callable, limit: int) -> List[ActivityRow]:
     """Latest transactions, newest first.
 
@@ -189,9 +218,11 @@ def _recent(ledger, amount_fn: Callable, limit: int) -> List[ActivityRow]:
     for tx in reversed(ledger.transactions):
         if getattr(tx, "is_voided", False) or getattr(tx, "reverses_tx_id", None):
             continue
+        amount = amount_fn(ledger, tx)
+        currency, native_amount = _native_view(tx, amount)
         out.append(ActivityRow(date=tx.date, description=tx.description,
                                category=_category_label(ledger, tx),
-                               amount=amount_fn(ledger, tx)))
+                               amount=amount, currency=currency, native_amount=native_amount))
         if len(out) == limit:
             break
     return out

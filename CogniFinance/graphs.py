@@ -293,6 +293,57 @@ class ChartFactory:
             ax.grid(True, alpha=0.3, axis='y')
 
 
+def price_history_line(ax: Axes, series, symbol: str, subtitle: str = "", theme=None):
+    """One line of a single symbol's price over time.
+
+    `series` is a list of (iso_date, Decimal price) pairs that the caller has
+    already windowed, deduplicated by date, and sorted ascending. This
+    function stays pure -- it never reads the ledger or the price store -- so
+    the data preparation lives in the tab and can be tested on its own.
+
+    Mutates `ax` in place and returns None, matching every ChartFactory
+    method. With no points it prints a message instead of drawing an empty
+    frame, so a sparse history is visible rather than looking like a bug.
+    """
+    text_color = theme['text'] if theme else '#111827'
+    grid_color = theme['grid'] if theme else 'gray'
+    tick_color = theme['tick'] if theme else '#6B7280'
+
+    if not series:
+        ax.text(0.5, 0.5, f'No price history for {symbol}.',
+                ha='center', va='center', transform=ax.transAxes,
+                color=text_color)
+        ax.set_title(f'{symbol} Price', color=text_color)
+        return
+
+    labels = [d for d, _p in series]
+    values = [float(p) for _d, p in series]
+    x = range(len(values))
+    ax.plot(x, values, marker='o' if len(values) <= 60 else None,
+            linewidth=2, color='#3B82F6',
+            markersize=4 if len(values) <= 60 else 0)
+
+    # Label at most ~10 ticks so a half-width card does not smear dates.
+    step = max(1, len(labels) // 10)
+    tick_idx = list(x)[::step]
+    ax.set_xticks(tick_idx)
+    ax.set_xticklabels([labels[i] for i in tick_idx],
+                       rotation=45, ha='right', fontsize=8)
+    ax.tick_params(colors=tick_color, labelcolor=tick_color)
+    ax.set_xlabel('Date', color=text_color)
+    ax.set_ylabel('Price', color=text_color)
+
+    title = f'{symbol} Price'
+    if subtitle:
+        title = f'{title} — {subtitle}'
+    ax.set_title(title, color=text_color)
+    ax.margins(x=0.02)
+    if theme:
+        ax.grid(True, alpha=0.3, color=grid_color)
+    else:
+        ax.grid(True, alpha=0.3)
+
+
 class ChartsTab(QWidget):
     """Enhanced Charts Tab with flexible timeframes and category filtering."""
 

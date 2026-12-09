@@ -1,6 +1,6 @@
 """
 simple_inputs.py ver 0.1
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 Input parsing shared by the Simple Mode forms.
 """

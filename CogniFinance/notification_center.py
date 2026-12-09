@@ -1,6 +1,6 @@
 """
 notification_center.py ver 0.1
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 Notification backend: persisted state + the read/resolved distinction.
 

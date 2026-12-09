@@ -1,6 +1,6 @@
 """
-quick_add.py ver 0.1
-For CogniFinance ver 0.9.67
+quick_add.py ver 0.2
+For CogniFinance ver 0.9.73
 
 The quick-add form used by both Simple Mode Home and Money, so there is
 one implementation of "add a transaction the easy way".
@@ -19,12 +19,13 @@ from typing import Callable, Optional
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QLineEdit,
-                             QComboBox, QPushButton)
+                             QPushButton)
 
 import home_data
 import ledger_messages
 from simple_inputs import parse_amount
-from simple_theme import LIGHT, fmt_money
+from simple_theme import LIGHT, DARK, fmt_money
+from themed_combo import ThemedComboBox
 
 
 class QuickAddBody(QWidget):
@@ -42,10 +43,10 @@ class QuickAddBody(QWidget):
 
         self.payee_edit = QLineEdit()
         self.payee_edit.setPlaceholderText("Who was it with?")
-        self.category_combo = QComboBox()
+        self.category_combo = ThemedComboBox()
         self.amount_edit = QLineEdit()
         self.amount_edit.setPlaceholderText("0.00")
-        self.account_combo = QComboBox()
+        self.account_combo = ThemedComboBox()
         for caption, widget in (("Payee", self.payee_edit),
                                 ("Category or transfer", self.category_combo),
                                 ("Amount", self.amount_edit),
@@ -55,7 +56,18 @@ class QuickAddBody(QWidget):
             layout.addWidget(label)
             layout.addWidget(widget)
 
+        self.payee_edit.setToolTip(
+            "Who the transaction was with. This becomes the description you search for later.")
+        self.category_combo.setToolTip(
+            "An expense category (money out), a revenue category (money in), or "
+            "'Transfer to' for money moved between your own accounts.")
+        self.amount_edit.setToolTip("A positive amount. '$' and commas are ignored.")
+        self.account_combo.setToolTip(
+            "The account the money came from, or the account it went into.")
+
         self.disclosure_label = QLabel()
+        self.disclosure_label.setToolTip(
+            "What pressing Add will record, stated before you press it.")
         self.disclosure_label.setObjectName("Muted")
         self.disclosure_label.setWordWrap(True)
         layout.addWidget(self.disclosure_label)
@@ -75,6 +87,11 @@ class QuickAddBody(QWidget):
 
     def set_theme(self, theme: dict):
         self._theme = theme
+        # The combo popups are separate windows the page stylesheet does
+        # not fully reach; ThemedComboBox restyles them for this theme.
+        is_dark = theme.get("page") == DARK["page"]
+        for combo in (self.category_combo, self.account_combo):
+            combo.set_dark_theme(is_dark)
 
     # ------------------------------------------------------------ choices
 

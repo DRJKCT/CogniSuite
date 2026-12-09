@@ -1,6 +1,6 @@
 """
 pareser_integration.py ver 0.2
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 """
 
 import os

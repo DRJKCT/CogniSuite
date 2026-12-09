@@ -1,6 +1,6 @@
 """
 passphrase_recovery.py ver 0.2
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 Passphrase strength checking and the recovery-passphrase safety net.
 
 How recovery works: SQLCipher only ever has one valid passphrase for a

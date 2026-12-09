@@ -1,6 +1,6 @@
 """
 config.py ver 1.0
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 Centralized path configuration and atomic secure file I/O.
 
 Directory layout:
@@ -21,6 +21,11 @@ import tempfile
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+#: The application version shown in the UI (sidebar footer) and the version
+#: the newest Changelog entry must name. One place, so a release bumps this
+#: and the label cannot drift; test/test_version.py checks the pairing.
+APP_VERSION = "0.9.73"
 
 # ---------------------------------------------------------------------------
 # Base directory (override with COGNIFINANCE_BASE_DIR env var)

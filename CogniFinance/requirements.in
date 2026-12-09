@@ -15,3 +15,4 @@ reportlab
 pytest
 pytest-timeout
 pandas
+keyring

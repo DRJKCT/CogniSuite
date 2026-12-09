@@ -1,6 +1,6 @@
 """
 simple_theme.py ver 0.1
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 The look shared by the Simple Mode screens (Home, Money, ...): two
 palettes, one stylesheet, and the one place money becomes text.
@@ -29,6 +29,7 @@ def stylesheet(t: dict, page_id: str) -> str:
         QWidget#{page_id} {{ background: {t['page']}; }}
         QScrollArea {{ background: {t['page']}; }}
         QFrame#HomeCard {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 12px; }}
+        QWidget#TxRowsHost {{ background: transparent; }}
         QFrame#TxRow {{ background: transparent; border: none; border-radius: 8px; }}
         QFrame#TxRow:hover {{ background: {t['accent_soft']}; }}
         QLabel {{ background: transparent; color: {t['text']}; }}
@@ -48,4 +49,9 @@ def stylesheet(t: dict, page_id: str) -> str:
         QPushButton#SecondaryButton:hover {{ background: {t['accent_soft']}; }}
         QLineEdit, QComboBox, QDateEdit {{ background: {t['card']}; color: {t['text']};
                                 border: 1px solid {t['border']}; border-radius: 8px; padding: 6px; }}
+        /* Popup styling for combo boxes - fixes black borders in light theme */
+        QComboBox QFrame {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 8px; }}
+        QComboBox QAbstractItemView {{ background: {t['card']}; color: {t['text']};
+            selection-background-color: {t['accent_soft']}; selection-color: {t['accent']};
+            border: none; border-radius: 8px; outline: none; padding: 2px; }}
     """

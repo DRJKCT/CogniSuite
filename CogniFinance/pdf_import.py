@@ -58,7 +58,8 @@ def lines_for_posting(tx: dict, ledger, date_str: str) -> list:
       knows a line's native amount and rate can supply it) is attached as-is.
     * Otherwise, if exactly one line of a TWO-line entry posts to a
       foreign-currency account, the statement amounts are in that
-      account's own currency: the amount is converted at the rate for
+      account's own currency (checked against tx["statement_currency"]
+      when the parser supplies it): the amount is converted at the rate for
       `date_str` and BOTH lines are restated in base, with the native
       detail kept on the foreign line.
     * Base-currency entries are returned untouched.
@@ -82,6 +83,12 @@ def lines_for_posting(tx: dict, ledger, date_str: str) -> list:
         )
     idx = foreign[0]
     acc, dr, cr = lines[idx]
+    stmt_ccy = tx.get("statement_currency")
+    if stmt_ccy and ledger.accounts[acc].currency != stmt_ccy:
+        raise ValueError(
+            f"This statement is in {stmt_ccy}, but '{acc}' is a {ledger.accounts[acc].currency} account. "
+            "Posting would label the amounts with the wrong currency."
+        )
     dr, cr = Decimal(str(dr)), Decimal(str(cr))
     base_amount, fx = ledger.convert_to_base(acc, dr if dr > 0 else cr, date_str)
     zero = Decimal("0.00")

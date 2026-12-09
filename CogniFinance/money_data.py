@@ -1,6 +1,6 @@
 """
 money_data.py ver 0.1
-For CogniFinance ver 0.9.67
+For CogniFinance ver 0.9.73
 
 Everything the Simple Mode Money screen lists, as plain data.
 

@@ -75,18 +75,32 @@ DEFAULT_ACTION_ALIASES: Dict[str, str] = {
     "staking": "staking", "staking reward": "staking", "staking income": "staking",
     "reward": "reward", "rewards": "reward",
     "airdrop": "airdrop",
+    "interest": "interest", "interest income": "interest", "bond interest": "interest",
+    "bank interest": "interest",
+    "return of capital": "roc", "roc": "roc", "capital return": "roc",
+    "capital gain distribution": "capital_gain_distribution",
+    "capital gains distribution": "capital_gain_distribution",
+    "cap gain distribution": "capital_gain_distribution", "cap gain dist": "capital_gain_distribution",
 }
 
 CANONICAL_ACTIONS = (
     "buy", "sell", "dividend", "transfer_in", "transfer_out",
     "drip", "split", "staking", "reward", "airdrop",
+    "interest", "roc", "capital_gain_distribution",
 )
+
+# Actions whose single money figure is a total amount (carried in `price`,
+# exactly as for a dividend): they have no quantity and no per-unit price.
+AMOUNT_ONLY_ACTIONS = ("dividend", "interest", "roc", "capital_gain_distribution")
 
 # Posting order within a single date (lower first). A split must land
 # before any sale on its date, because the engine refuses a split once
 # a sale on/after its date exists; a buy must land before a sale so
 # there is a lot to sell. Everything else is order-insensitive.
-_SAME_DAY_ORDER = {"split": 0, "sell": 2, "transfer_out": 2}
+# A return of capital applies to units held on its date, so it lands after
+# that day's buys but before that day's sells (the engine refuses it once a
+# sale on/after its date exists).
+_SAME_DAY_ORDER = {"split": 0, "roc": 1.5, "sell": 2, "transfer_out": 2}
 
 
 class CSVImportError(ValueError):
@@ -121,6 +135,9 @@ class ColumnMapping:
     # units per 1 unit of that currency, if the file records the rate it used.
     currency_col: Optional[str] = None
     fx_rate_col: Optional[str] = None
+    # Optional: tax withheld at source on a dividend/interest/distribution/DRIP
+    # row, in the same currency as its amount. Cash received is amount - this.
+    withholding_col: Optional[str] = None
 
 
 @dataclass
@@ -143,6 +160,9 @@ class ParsedTransactionRow:
     # unit of `currency` and is only meaningful together with it.
     currency: Optional[str] = None
     fx_rate: Optional[Decimal] = None
+    # Tax withheld at source (same currency as `amount`/`price`); 0 when the
+    # file has no such column or the cell is blank.
+    withholding: Decimal = Decimal("0.00")
 
 
 @dataclass
@@ -264,6 +284,16 @@ def parse_transaction_csv(path: str, mapping: ColumnMapping) -> ParseResult:
                 fee = _decimal_or_none(row.get(mapping.fee_col)) if mapping.fee_col else None
                 fee = fee if fee is not None else Decimal("0.00")
 
+                withholding = Decimal("0.00")
+                if mapping.withholding_col:
+                    wh_text = (row.get(mapping.withholding_col) or "").strip()
+                    if wh_text:
+                        wh_value = _decimal_or_none(wh_text)
+                        if wh_value is None:
+                            skipped.append((i, f"invalid withholding tax '{wh_text}'"))
+                            continue
+                        withholding = abs(wh_value)   # exports often show tax withheld as a negative
+
                 currency = None
                 if mapping.currency_col:
                     ccy_raw = (row.get(mapping.currency_col) or "").strip().upper()
@@ -289,12 +319,16 @@ def parse_transaction_csv(path: str, mapping: ColumnMapping) -> ParseResult:
                 if action in ("buy", "sell") and (quantity is None or price is None):
                     skipped.append((i, f"'{action}' requires quantity and price/amount; got quantity={quantity}, price={price}"))
                     continue
-                if action == "dividend" and price is None and mapping.amount_col:
-                    # For dividends we treat "price" loosely as the total
+                if action in AMOUNT_ONLY_ACTIONS and price is None and mapping.amount_col:
+                    # For dividends (and interest, return of capital, capital
+                    # gain distributions) we treat "price" loosely as the total
                     # amount when no per-unit price makes sense.
                     price = _decimal_or_none(row.get(mapping.amount_col))
-                if action == "dividend" and price is None:
-                    skipped.append((i, "'dividend' requires an amount (via price_col or amount_col)"))
+                if action in AMOUNT_ONLY_ACTIONS and price is None:
+                    skipped.append((i, f"'{action}' requires an amount (via price_col or amount_col)"))
+                    continue
+                if action == "roc" and withholding > 0:
+                    skipped.append((i, "'roc' rows can't carry withholding tax"))
                     continue
 
                 row_amount = raw_amount
@@ -345,7 +379,7 @@ def parse_transaction_csv(path: str, mapping: ColumnMapping) -> ParseResult:
                     row_number=i, date=date_str, symbol=symbol, action=action,
                     quantity=quantity, price=price, fee=fee, raw=dict(row),
                     amount=row_amount, split_new=split_new, split_old=split_old,
-                    currency=currency, fx_rate=fx_rate,
+                    currency=currency, fx_rate=fx_rate, withholding=withholding,
                 ))
     except FileNotFoundError:
         raise CSVImportError(f"File not found: '{path}'")
@@ -393,7 +427,7 @@ class CSVColumnMappingDialog(QDialog):
         layout.addWidget(QLabel(f"Detected header row:\n{header_line}"))
         layout.addWidget(QLabel(
             "Enter the exact column names from your file for each field below. "
-            "Leave Quantity/Price/Amount/Fee/Split ratio/Currency/Exchange rate blank if your file doesn't have that column."
+            "Leave Quantity/Price/Amount/Fee/Split ratio/Currency/Exchange rate/Withholding blank if your file doesn't have that column."
         ))
 
         form = QFormLayout()
@@ -407,6 +441,7 @@ class CSVColumnMappingDialog(QDialog):
         self.ratio_col = QLineEdit("")
         self.currency_col = QLineEdit("")
         self.fx_rate_col = QLineEdit("")
+        self.withholding_col = QLineEdit("")
         form.addRow("Date column:", self.date_col)
         form.addRow("Symbol column:", self.symbol_col)
         form.addRow("Action/Type column:", self.action_col)
@@ -417,6 +452,7 @@ class CSVColumnMappingDialog(QDialog):
         form.addRow("Split ratio column (splits only, e.g. 2:1):", self.ratio_col)
         form.addRow("Currency column (e.g. USD; optional):", self.currency_col)
         form.addRow("Exchange rate column (to your base currency; optional):", self.fx_rate_col)
+        form.addRow("Withholding tax column (optional; same currency as the amount):", self.withholding_col)
         layout.addLayout(form)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -437,6 +473,7 @@ class CSVColumnMappingDialog(QDialog):
             ratio_col=self.ratio_col.text().strip() or None,
             currency_col=self.currency_col.text().strip() or None,
             fx_rate_col=self.fx_rate_col.text().strip() or None,
+            withholding_col=self.withholding_col.text().strip() or None,
         )
         # Fail fast on a structurally bad mapping (missing required
         # column) rather than letting the background thread discover

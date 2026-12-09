@@ -39,6 +39,10 @@ class PricePoint:
     symbol: str
     date: str  # ISO "YYYY-MM-DD"
     price: Decimal
+    # The currency this price is quoted in, when it was recorded with one
+    # (3-letter code). None means "not recorded" -- NOT "base currency":
+    # valuation then falls back to the holding's own price-currency setting.
+    currency: Optional[str] = None
 
 
 class PriceImportError(ValueError):
@@ -171,30 +175,56 @@ def _init_db(gl):
                 UNIQUE(symbol, date, source)
             )
         """)
+        # Prices gained a currency after the table first shipped. Add the
+        # column to older databases; at that moment, and only then, label
+        # existing CoinGecko prices USD -- price_fetch has only ever asked
+        # CoinGecko for USD prices. Everything else stays unlabeled rather
+        # than guessed.
+        cur.execute("PRAGMA table_info(sql_price_history)")
+        if "currency" not in [row[1] for row in cur.fetchall()]:
+            cur.execute("ALTER TABLE sql_price_history ADD COLUMN currency TEXT")
+            cur.execute("UPDATE sql_price_history SET currency = 'USD' WHERE source = 'coingecko'")
         conn.commit()
     finally:
         conn.close()
 
 
-def record_price(gl, symbol: str, date: str, price: Decimal, source: str) -> None:
+def _clean_currency(currency: Optional[str]) -> Optional[str]:
+    """None for blank; otherwise an upper-cased 3-letter code (ValueError if not)."""
+    if currency is None or not str(currency).strip():
+        return None
+    code = str(currency).strip().upper()
+    if not (len(code) == 3 and code.isalpha()):
+        raise ValueError(f"'{currency}' isn't a 3-letter currency code.")
+    return code
+
+
+def record_price(gl, symbol: str, date: str, price: Decimal, source: str,
+                 currency: Optional[str] = None) -> None:
+    """Store a price. `currency` is the 3-letter code it is quoted in, if
+    known (None = not recorded; see PricePoint.currency)."""
+    code = _clean_currency(currency)
     _init_db(gl)
     conn, cur = gl._connect()
     try:
         cur.execute(
-            "INSERT OR REPLACE INTO sql_price_history (symbol, date, price, source) VALUES (?, ?, ?, ?)",
-            (symbol.strip().upper(), date, str(price), source),
+            "INSERT OR REPLACE INTO sql_price_history (symbol, date, price, source, currency) VALUES (?, ?, ?, ?, ?)",
+            (symbol.strip().upper(), date, str(price), source, code),
         )
         conn.commit()
     finally:
         conn.close()
 
 
-def import_csv(gl, path: str, default_symbol: Optional[str] = None, source: str = "csv_import") -> int:
-    """Parse + persist in one call for the common case. Returns the
-    number of price points stored."""
+def import_csv(gl, path: str, default_symbol: Optional[str] = None, source: str = "csv_import",
+               currency: Optional[str] = None) -> int:
+    """Parse + persist in one call for the common case. `currency` labels
+    every imported price (None = unlabeled). Returns the number of price
+    points stored."""
+    _clean_currency(currency)           # fail before reading the file if it's junk
     points = parse_price_csv_to_price_points(path, default_symbol=default_symbol)
     for p in points:
-        record_price(gl, p.symbol, p.date, p.price, source)
+        record_price(gl, p.symbol, p.date, p.price, source, currency)
     return len(points)
 
 
@@ -208,6 +238,43 @@ def get_latest_price(gl, symbol: str) -> Optional[Decimal]:
         )
         row = cur.fetchone()
         return Decimal(row[0]) if row else None
+    finally:
+        conn.close()
+
+
+def get_latest_price_point(gl, symbol: str) -> Optional[PricePoint]:
+    """Latest known price together with the date it is for (None if no
+    price is on file). Several sources can hold a price for the same day;
+    the most recently stored one wins."""
+    _init_db(gl)
+    conn, cur = gl._connect()
+    try:
+        cur.execute(
+            "SELECT date, price, currency FROM sql_price_history WHERE symbol = ? "
+            "ORDER BY date DESC, id DESC LIMIT 1",
+            (symbol.strip().upper(),),
+        )
+        row = cur.fetchone()
+        return (PricePoint(symbol=symbol.strip().upper(), date=row[0], price=Decimal(row[1]), currency=row[2])
+                if row else None)
+    finally:
+        conn.close()
+
+
+def get_price_point_on(gl, symbol: str, date: str) -> Optional[PricePoint]:
+    """Latest known price on or before `date`, with its own date -- so a
+    caller valuing "as of" a date can see how old the price actually is."""
+    _init_db(gl)
+    conn, cur = gl._connect()
+    try:
+        cur.execute(
+            "SELECT date, price, currency FROM sql_price_history WHERE symbol = ? AND date <= ? "
+            "ORDER BY date DESC, id DESC LIMIT 1",
+            (symbol.strip().upper(), date),
+        )
+        row = cur.fetchone()
+        return (PricePoint(symbol=symbol.strip().upper(), date=row[0], price=Decimal(row[1]), currency=row[2])
+                if row else None)
     finally:
         conn.close()
 
@@ -233,9 +300,9 @@ def get_price_history(gl, symbol: str) -> List[Dict]:
     conn, cur = gl._connect()
     try:
         cur.execute(
-            "SELECT date, price, source FROM sql_price_history WHERE symbol = ? ORDER BY date",
+            "SELECT date, price, source, currency FROM sql_price_history WHERE symbol = ? ORDER BY date",
             (symbol.strip().upper(),),
         )
-        return [{"date": r[0], "price": Decimal(r[1]), "source": r[2]} for r in cur.fetchall()]
+        return [{"date": r[0], "price": Decimal(r[1]), "source": r[2], "currency": r[3]} for r in cur.fetchall()]
     finally:
         conn.close()

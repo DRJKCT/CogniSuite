@@ -1,6 +1,6 @@
 """
-money_edit_dialog.py ver 0.1
-For CogniFinance ver 0.9.67
+money_edit_dialog.py ver 0.2
+For CogniFinance ver 0.9.73
 
 One transaction, opened from the Money screen.
 
@@ -13,6 +13,11 @@ The ledger is append-only, so both actions say what they really do
 before the click: a correction replaces the transaction with a new one
 and keeps the original in the audit log; voiding adds a reversing entry
 and erases nothing.
+
+A transaction that touches a foreign-currency account is shown read-only
+in that account's own currency, with the exchange rate it was recorded at;
+it is changed in the full editor (Pro), which handles rates. Voiding still
+works here -- the reversal uses the original amounts and rate.
 
 If the ledger will refuse the change (reconciled, period locked, managed
 by Investments or Crypto) the dialog says so up front and disables the
@@ -32,6 +37,7 @@ import home_data
 import ledger_messages
 import money_data
 from ledger import ZERO
+from currency import currency_decimals
 from simple_inputs import parse_amount
 from simple_theme import fmt_money
 
@@ -52,6 +58,20 @@ def blocked_reason(ledger, tx) -> Optional[str]:
     return None
 
 
+def _line_text(ledger, line) -> str:
+    """'Account: debit 1,000.00 USD (1,300.00 CAD at 1.3)' for a foreign line,
+    the ordinary '$' wording for a base-currency one."""
+    fx = line.fx
+    if fx is None:
+        side = (f"debit {fmt_money(line.dr)}" if line.dr > ZERO else f"credit {fmt_money(line.cr)}")
+        return f"{line.account_name}: {side}"
+    native = line.native_dr if line.dr > ZERO else line.native_cr
+    base_amount = line.dr if line.dr > ZERO else line.cr
+    side = "debit" if line.dr > ZERO else "credit"
+    return (f"{line.account_name}: {side} {native:,.{currency_decimals(fx.currency)}f} {fx.currency} "
+            f"({base_amount:,.2f} {ledger.base_currency} at {format(fx.rate, 'f')})")
+
+
 class MoneyEditDialog(QDialog):
     def __init__(self, ledger, tx, parent=None,
                  full_editor_fn: Optional[Callable] = None):
@@ -59,6 +79,12 @@ class MoneyEditDialog(QDialog):
         self.ledger = ledger
         self.tx = tx
         self.kind = money_data.edit_kind(ledger, tx)
+        self.foreign = any(
+            l.account_name in ledger.accounts
+            and ledger.accounts[l.account_name].currency != ledger.base_currency
+            for l in tx.lines)
+        if self.foreign:
+            self.kind = money_data.KIND_COMPLEX     # shown as recorded; edited in the full editor
         self.changed = False
         self._full_editor_fn = full_editor_fn
         self.setWindowTitle("Transaction")
@@ -138,13 +164,17 @@ class MoneyEditDialog(QDialog):
             fields = ()
             layout.addWidget(self._label(
                 f"{self.tx.date}  \u00b7  {self.tx.description}", muted=False))
-            layout.addWidget(self._label(
-                "This transaction has several parts, so it is shown here as it was "
-                "recorded. Use the full editor to change it."))
+            if self.foreign:
+                layout.addWidget(self._label(
+                    "This transaction involves a foreign-currency account, so it is shown "
+                    "here in that account's currency as it was recorded. Use the full "
+                    "editor to change it."))
+            else:
+                layout.addWidget(self._label(
+                    "This transaction has several parts, so it is shown here as it was "
+                    "recorded. Use the full editor to change it."))
             for line in self.tx.lines:
-                side = (f"debit {fmt_money(line.dr)}" if line.dr > ZERO
-                        else f"credit {fmt_money(line.cr)}")
-                layout.addWidget(self._label(f"{line.account_name}: {side}", muted=False))
+                layout.addWidget(self._label(_line_text(self.ledger, line), muted=False))
 
         if amount is not None:
             self.amount_edit.setText(f"{amount:.2f}")

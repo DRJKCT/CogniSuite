@@ -1,5 +1,5 @@
 #Ledger v1.3 (multi-currency foundation: phases 1-2)
-#For CogniFinance ver 0.9.6
+#For CogniFinance ver 0.9.73
 
 import os
 import glob
@@ -231,6 +231,11 @@ REPORT_LINE_METADATA = {
     "Investment — Mutual Funds":     ("Asset", "Investments"),
     "Investment — Realized Gains":   ("Revenue", "Investment Income"),
     "Investment — Dividend Income":  ("Revenue", "Investment Income"),
+    "Investment — Eligible Dividends":          ("Revenue", "Investment Income"),
+    "Investment — Non-Eligible Dividends":      ("Revenue", "Investment Income"),
+    "Investment — Interest Income":             ("Revenue", "Investment Income"),
+    "Investment — Capital Gain Distributions":  ("Revenue", "Investment Income"),
+    "Investment — Foreign Income":              ("Revenue", "Investment Income"),
     "Investment — Realized Losses":  ("Expense", "Investment Losses"),
 
     # Crypto -- see crypto_engine.py
